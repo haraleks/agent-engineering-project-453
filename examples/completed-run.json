@@ -1,0 +1,202 @@
+{
+  "mode": "live",
+  "model": "opus",
+  "incidentKey": "49f826090fbbb527d9218cc6",
+  "baseSha": "6968c2cd34e4de101a3caa9693fa915942ee63bc",
+  "commitSha": "4480c5f6461f083b8883feb1387f5a3b4d304419",
+  "treeSha": "7a8910608ac3bdacde9276c48663392bc641d0b8",
+  "stop": "PR_OPENED",
+  "durationMs": 156812,
+  "publication": {
+    "issueUrl": "https://github.com/mokevnin/incident-agent-validation/issues/1",
+    "issueNumber": 1,
+    "prUrl": "https://github.com/mokevnin/incident-agent-validation/pull/4",
+    "prNumber": 4,
+    "commitSha": "4480c5f6461f083b8883feb1387f5a3b4d304419",
+    "treeSha": "7a8910608ac3bdacde9276c48663392bc641d0b8",
+    "branch": "fix/incident-49f826090fbbb527d9218cc6",
+    "ciStatus": "success",
+    "ciUrl": "https://github.com/mokevnin/incident-agent-validation/actions/runs/40243222741/job/121319280466"
+  },
+  "baseline": {
+    "passed": false,
+    "targetPassed": false,
+    "controlsPassed": true,
+    "release": "6968c2cd34e4de101a3caa9693fa915942ee63bc",
+    "runId": "57d18f28-f788-4fe9-b6a8-86d03291902b",
+    "errors": 3,
+    "successes": 0,
+    "checks": [
+      {
+        "name": "control:catalog",
+        "status": 200,
+        "passed": true
+      },
+      {
+        "name": "control:cart",
+        "status": 200,
+        "passed": true
+      },
+      {
+        "name": "control:coupon",
+        "status": 201,
+        "passed": true
+      },
+      {
+        "name": "target:search:0",
+        "status": 500,
+        "passed": false
+      },
+      {
+        "name": "target:search:1",
+        "status": 500,
+        "passed": false
+      },
+      {
+        "name": "target:search:2",
+        "status": 500,
+        "passed": false
+      }
+    ]
+  },
+  "baselineChecks": {
+    "passed": true
+  },
+  "regression": {
+    "failedOnBase": true,
+    "failedTests": 1,
+    "runtimeErrors": 0
+  },
+  "verification": {
+    "passed": true,
+    "targetPassed": true,
+    "controlsPassed": true,
+    "release": "7d373662054b5083c403bf83572aa72d9f3bca0d",
+    "runId": "62673dab-6036-4d61-a878-8aa03324e9ac",
+    "errors": 0,
+    "successes": 3,
+    "checks": [
+      {
+        "name": "control:catalog",
+        "status": 200,
+        "passed": true
+      },
+      {
+        "name": "control:cart",
+        "status": 200,
+        "passed": true
+      },
+      {
+        "name": "control:coupon",
+        "status": 201,
+        "passed": true
+      },
+      {
+        "name": "target:search:0",
+        "status": 200,
+        "passed": true
+      },
+      {
+        "name": "target:search:1",
+        "status": 200,
+        "passed": true
+      },
+      {
+        "name": "target:search:2",
+        "status": 200,
+        "passed": true
+      }
+    ]
+  },
+  "checks": {
+    "passed": true
+  },
+  "modelCalls": 9,
+  "costUsd": 1.20069,
+  "provenance": "actual model-owned tool loop and actual GitHub issue/PR; private pilot links require owner access; application patch deliberately omitted from learning materials",
+  "followUp": {
+    "fixed": {
+      "windowMinutes": 0.01,
+      "observations": [
+        {
+          "status": "unknown",
+          "reason": "DATA_GAP",
+          "errors": 0,
+          "successes": 6,
+          "change": "comment"
+        },
+        {
+          "status": "fixed_deployed_confirmed",
+          "reason": "DEPLOY_AND_TRAFFIC_CONFIRMED",
+          "errors": 0,
+          "successes": 9,
+          "change": "comment"
+        },
+        {
+          "status": "unknown",
+          "reason": "NO_TRAFFIC",
+          "errors": 0,
+          "successes": 0,
+          "change": "comment"
+        },
+        {
+          "status": "unknown",
+          "reason": "NO_TRAFFIC",
+          "errors": 0,
+          "successes": 0,
+          "change": "none"
+        }
+      ],
+      "state": {
+        "previous": "unknown",
+        "confirmedBefore": true
+      }
+    },
+    "regression": {
+      "windowMinutes": 0.01,
+      "observations": [
+        {
+          "status": "unknown",
+          "reason": "DATA_GAP",
+          "errors": 8,
+          "successes": 0,
+          "change": "comment"
+        },
+        {
+          "status": "regression",
+          "reason": "ERRORS_OBSERVED",
+          "errors": 8,
+          "successes": 0,
+          "change": "comment"
+        },
+        {
+          "status": "regression",
+          "reason": "ERRORS_OBSERVED",
+          "errors": 6,
+          "successes": 0,
+          "change": "none"
+        },
+        {
+          "status": "regression",
+          "reason": "ERRORS_OBSERVED",
+          "errors": 6,
+          "successes": 0,
+          "change": "none"
+        }
+      ],
+      "state": {
+        "previous": "regression",
+        "confirmedBefore": true
+      }
+    }
+  },
+  "advisoryJudgment": {
+    "verdict": "unsupported",
+    "reason": "Most of the investigation's claims match the evidence. Event 0484aecc shows a GET /api/search request with query_string 'query=%D0%9A%D0%BD%D0%B8%D0%B3%D0%B0' throwing 'Missing required search parameter q' at src/search.ts:5. src/search.ts reads only params.get(\"q\") and throws when it is null. public/api.js searchUrl builds ?query=. Lines 60-120 of src/server.ts pass url.searchParams straight to searchProducts, and any thrown error is captured in Sentry and returned as a 500. Together these support the root cause: the frontend and server use different parameter names.\n\nOne fact is wrong: 'The existing integration tests do not cover /api/search.' It cites only tests/application.test.ts lines 1-80, and the investigation never read the rest of the file. The repair trace later read lines 81-160, which contain an existing test, 'searches available catalog products using the server contract', that calls /api/search?q=книга. The repair report admits this mistake. So /api/search was already covered for ?q=, just not for the URL the frontend builds (?query=).\n\nThe hypothesis's check (a test should fail before the fix) was never run against the old code. The proposed action is reasonable, but because this one cited fact is false, the report as a whole is not fully supported.",
+    "model": "opus",
+    "rubricHash": "e7581ee25bcd1eb7d73b421b1715ddbdaf7fa84bb3120d8fc37ff7aa019d0c5f",
+    "role": "advisory"
+  },
+  "qualityLimitation": "This is a functional end-to-end demonstration, not a calibrated quality estimate. The advisory judge identified an overbroad claim about test coverage from a partial read.",
+  "localCommitSha": "7d373662054b5083c403bf83572aa72d9f3bca0d"
+}

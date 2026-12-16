@@ -1,0 +1,109 @@
+{
+  "example": true,
+  "note": "Условный пример формата, не результат живого прогона.",
+  "mode": "live",
+  "incidentKey": "EXAMPLE_KEY",
+  "baseSha": "APP_BASE_SHA",
+  "stop": "PR_OPENED",
+  "regression": {
+    "failedOnBase": true,
+    "exampleTest": "client search reaches the server",
+    "exampleOutput": "FAIL client search reaches the server: Missing required search parameter q"
+  },
+  "checks": {
+    "passed": true,
+    "exampleOutput": "PASS client search reaches the server; tests and lint passed"
+  },
+  "publication": {
+    "issueUrl": "https://github.com/YOUR_LOGIN/incident-lab/issues/1",
+    "prUrl": "https://github.com/YOUR_LOGIN/incident-lab/pull/2",
+    "ciStatus": "success",
+    "commitSha": "PUBLISHED_SHA",
+    "treeSha": "CHECKED_TREE_SHA"
+  },
+  "event": {
+    "event_id": "example-event",
+    "release": "APP_BASE_SHA",
+    "tags": {
+      "route": "/api/search"
+    },
+    "exception": {
+      "values": [
+        {
+          "type": "Error",
+          "value": "Missing required search parameter q"
+        }
+      ]
+    }
+  },
+  "investigation": {
+    "report": {
+      "incidentKey": "EXAMPLE_KEY",
+      "title": "Проверить параметр поиска",
+      "facts": [
+        {
+          "claim": "Клиент отправляет query, сервер читает q.",
+          "refs": [
+            "event:example-event",
+            "source:public/api.js:1-5:EXAMPLE_HASH",
+            "source:src/search.ts:1-8:EXAMPLE_HASH"
+          ]
+        }
+      ],
+      "hypotheses": [
+        {
+          "claim": "Запрос клиента не соответствует контракту сервера.",
+          "refs": [
+            "source:public/api.js:1-5:EXAMPLE_HASH",
+            "source:src/search.ts:1-8:EXAMPLE_HASH"
+          ],
+          "check": "Выполнить поиск через клиентскую функцию URL."
+        }
+      ],
+      "questions": [],
+      "action": "Согласовать параметр запроса и проверить результат."
+    },
+    "trace": [
+      {
+        "name": "read_event",
+        "result": {
+          "ok": true,
+          "data": "event:example-event"
+        }
+      },
+      {
+        "name": "read_file",
+        "args": {
+          "path": "public/api.js",
+          "from": 1,
+          "to": 5
+        },
+        "result": {
+          "ok": true,
+          "data": {
+            "lines": [
+              "export const searchUrl = (term) => `/api/search?query=${encodeURIComponent(term)}`;"
+            ]
+          }
+        }
+      },
+      {
+        "name": "read_file",
+        "args": {
+          "path": "src/search.ts",
+          "from": 1,
+          "to": 8
+        },
+        "result": {
+          "ok": true,
+          "data": {
+            "lines": [
+              "const query = params.get(\"q\");",
+              "if (query === null) throw new Error(\"Missing required search parameter q\");"
+            ]
+          }
+        }
+      }
+    ]
+  }
+}

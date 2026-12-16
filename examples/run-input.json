@@ -1,0 +1,371 @@
+{
+  "repository": {
+    "url": "https://github.com/YOUR_LOGIN/incident-lab",
+    "ref": "APP_BASE_SHA"
+  },
+  "event": {
+    "exception": {
+      "values": [
+        {
+          "type": "Error",
+          "value": "Missing required search parameter q",
+          "stacktrace": {
+            "frames": [
+              {
+                "filename": "/app/node_modules/.pnpm/@sentry+node@11.9.0/node_modules/@sentry/node/build/esm/integrations/http/httpServerIntegration.js",
+                "module": "@sentry.node.build.esm.integrations.http:httpServerIntegration",
+                "function": "?",
+                "lineno": 52,
+                "colno": 11,
+                "in_app": false,
+                "pre_context": [
+                  "          callback(() => {",
+                  "            next();",
+                  "            return true;",
+                  "          });",
+                  "        } else {"
+                ],
+                "context_line": "          next();",
+                "post_context": [
+                  "        }",
+                  "      });",
+                  "    }",
+                  "  };",
+                  "  return {"
+                ]
+              },
+              {
+                "filename": "/app/node_modules/.pnpm/@sentry+core@11.9.0/node_modules/@sentry/core/build/esm/integrations/http/server-subscription.js",
+                "module": "@sentry.core.build.esm.integrations.http:server-subscription",
+                "function": "?",
+                "lineno": 103,
+                "colno": 37,
+                "in_app": false,
+                "pre_context": [
+                  "            });",
+                  "            const wrap = options.wrapServerEmitRequest;",
+                  "            let emitResult = false;",
+                  "            if (wrap) {",
+                  "              wrap(request, response, normalizedRequest, () => {"
+                ],
+                "context_line": "                emitResult = target.apply(thisArg, args);",
+                "post_context": [
+                  "              });",
+                  "            } else {",
+                  "              emitResult = target.apply(thisArg, args);",
+                  "            }",
+                  "            return emitResult;"
+                ]
+              },
+              {
+                "filename": "node:events",
+                "module": "node:events",
+                "function": "Server.emit",
+                "lineno": 514,
+                "colno": 20,
+                "in_app": false
+              },
+              {
+                "filename": "/app/src/server.ts",
+                "module": "server.ts",
+                "function": "Server.?",
+                "lineno": 37,
+                "colno": 15,
+                "in_app": true,
+                "pre_context": [
+                  "  \"/api.js\": [\"api.js\", \"text/javascript; charset=utf-8\"],",
+                  "  \"/style.css\": [\"style.css\", \"text/css; charset=utf-8\"],",
+                  "};",
+                  "",
+                  "const server = createServer((request, response) => {"
+                ],
+                "context_line": "  void Sentry.withIsolationScope(async (scope) => {",
+                "post_context": [
+                  "    const url = new URL(request.url || \"/\", \"http://localhost\");",
+                  "    const requestId = randomUUID();",
+                  "    const attempt = String(request.headers[\"x-run-id\"] || runId).slice(0, 128);",
+                  "    const started = performance.now();",
+                  "    scope.setTags({ run_id: attempt, request_id: requestId, route: url.pathname });"
+                ]
+              },
+              {
+                "filename": "/app/node_modules/.pnpm/@sentry+core@11.9.0/node_modules/@sentry/core/build/esm/currentScopes.js",
+                "module": "@sentry.core.build.esm:currentScopes",
+                "function": "Module.withIsolationScope",
+                "lineno": 50,
+                "colno": 14,
+                "in_app": false,
+                "pre_context": [
+                  "    if (!isolationScope) {",
+                  "      return acs.withIsolationScope(callback);",
+                  "    }",
+                  "    return acs.withSetIsolationScope(isolationScope, callback);",
+                  "  }"
+                ],
+                "context_line": "  return acs.withIsolationScope(rest[0]);",
+                "post_context": [
+                  "}",
+                  "function getClient() {",
+                  "  return getCurrentScope().getClient();",
+                  "}",
+                  "function getTraceContextFromScope(scope) {"
+                ]
+              },
+              {
+                "filename": "/app/node_modules/.pnpm/@sentry+server-utils@11.9.0/node_modules/@sentry/server-utils/build/esm/async-context.js",
+                "module": "@sentry.server-utils.build.esm:async-context",
+                "function": "Object.withIsolationScope",
+                "lineno": 39,
+                "colno": 25,
+                "in_app": false,
+                "pre_context": [
+                  "      scope.setPropagationContext({",
+                  "        traceId: generateTraceId(),",
+                  "        sampleRand: _INTERNAL_safeMathRandom()",
+                  "      });",
+                  "    }"
+                ],
+                "context_line": "    return asyncStorage.run({ scope, isolationScope }, () => {",
+                "post_context": [
+                  "      return callback(isolationScope);",
+                  "    });",
+                  "  }",
+                  "  function withSetIsolationScope(isolationScope, callback) {",
+                  "    const scope = getScopes().scope.clone();"
+                ]
+              },
+              {
+                "filename": "node:internal/async_local_storage/async_context_frame",
+                "module": "async_context_frame",
+                "function": "AsyncLocalStorage.run",
+                "lineno": 66,
+                "colno": 14,
+                "in_app": false
+              },
+              {
+                "filename": "/app/node_modules/.pnpm/@sentry+server-utils@11.9.0/node_modules/@sentry/server-utils/build/esm/async-context.js",
+                "module": "@sentry.server-utils.build.esm:async-context",
+                "function": "?",
+                "lineno": 40,
+                "colno": 14,
+                "in_app": false,
+                "pre_context": [
+                  "        traceId: generateTraceId(),",
+                  "        sampleRand: _INTERNAL_safeMathRandom()",
+                  "      });",
+                  "    }",
+                  "    return asyncStorage.run({ scope, isolationScope }, () => {"
+                ],
+                "context_line": "      return callback(isolationScope);",
+                "post_context": [
+                  "    });",
+                  "  }",
+                  "  function withSetIsolationScope(isolationScope, callback) {",
+                  "    const scope = getScopes().scope.clone();",
+                  "    return asyncStorage.run({ scope, isolationScope }, () => {"
+                ]
+              },
+              {
+                "filename": "/app/src/server.ts",
+                "module": "server.ts",
+                "function": "?",
+                "lineno": 78,
+                "colno": 41,
+                "in_app": true,
+                "pre_context": [
+                  "      } else if (request.method === \"GET\" && url.pathname === \"/health\") {",
+                  "        json(response, 200, { status: \"ok\", release, runId });",
+                  "      } else if (request.method === \"GET\" && url.pathname === \"/api/products\") {",
+                  "        json(response, 200, { products: products() });",
+                  "      } else if (request.method === \"GET\" && url.pathname === \"/api/search\") {"
+                ],
+                "context_line": "        json(response, 200, { products: searchProducts(url.searchParams) });",
+                "post_context": [
+                  "      } else if (request.method === \"GET\" && url.pathname === \"/api/cart\") {",
+                  "        const items =",
+                  "          url.searchParams.get(\"saved\") === \"1\"",
+                  "            ? [",
+                  "                { productId: 1, quantity: 1 },"
+                ]
+              },
+              {
+                "filename": "/app/src/search.ts",
+                "module": "search.ts",
+                "function": "searchProducts",
+                "lineno": 5,
+                "colno": 29,
+                "in_app": true,
+                "pre_context": [
+                  "import { products } from \"./store.ts\";",
+                  "",
+                  "export function searchProducts(params: URLSearchParams) {",
+                  "  const query = params.get(\"q\");"
+                ],
+                "context_line": "  if (query === null) throw new Error(\"Missing required search parameter q\");",
+                "post_context": [
+                  "  return products().filter((product) => product.name.toLowerCase().includes(query.toLowerCase()));",
+                  "}"
+                ]
+              }
+            ]
+          },
+          "mechanism": {
+            "type": "generic",
+            "handled": true
+          }
+        }
+      ]
+    },
+    "event_id": "d4813ffc279244db8ebaa04455238e64",
+    "level": "error",
+    "platform": "node",
+    "contexts": {
+      "trace": {
+        "trace_id": "ce283f9cd548441399efbed4f9317db2",
+        "span_id": "a7cf6e64607014b4"
+      },
+      "runtime": {
+        "name": "node",
+        "version": "v26.12.1"
+      },
+      "app": {
+        "app_start_time": "2026-10-26T00:11:35.086Z",
+        "app_memory": 134934528,
+        "free_memory": 7371476992
+      },
+      "os": {
+        "kernel_version": "7.0.14-linuxkit",
+        "name": "Alpine Linux",
+        "version": "3.24.3\n"
+      },
+      "device": {
+        "boot_time": "2026-10-25T18:41:02.831Z",
+        "arch": "arm64",
+        "memory_size": 8319504384,
+        "free_memory": 7371476992,
+        "processor_count": 10,
+        "cpu_description": "unknown",
+        "processor_frequency": 0
+      },
+      "culture": {
+        "locale": "en-US",
+        "timezone": "UTC"
+      },
+      "cloud_resource": {}
+    },
+    "server_name": "06388de05e8f",
+    "timestamp": 1792973497.909,
+    "environment": "lab",
+    "release": "9f4aee76b44621dcd719de06d8401055bbedfddf",
+    "sdk": {
+      "integrations": [
+        "EventFilters",
+        "FunctionToString",
+        "LinkedErrors",
+        "RequestData",
+        "NodeSystemError",
+        "ConversationId",
+        "Console",
+        "Http",
+        "NodeFetch",
+        "OnUncaughtException",
+        "OnUnhandledRejection",
+        "ContextLines",
+        "LocalVariablesAsync",
+        "Context",
+        "ChildProcess",
+        "WorkerThreads",
+        "ProcessSession",
+        "Modules",
+        "Express",
+        "Fastify",
+        "Hapi",
+        "Hono",
+        "Koa",
+        "Nitro",
+        "SpanStreaming"
+      ],
+      "name": "sentry.javascript.node",
+      "version": "11.9.0",
+      "packages": [
+        {
+          "name": "npm:@sentry/node",
+          "version": "11.9.0"
+        }
+      ]
+    },
+    "tags": {
+      "run_id": "ci-fix",
+      "request_id": "45ab0cff-19b9-43f7-abdd-c78ff466b053",
+      "route": "/api/search"
+    },
+    "transaction": "GET /api/search",
+    "breadcrumbs": [
+      {
+        "timestamp": 1792973495.677,
+        "category": "console",
+        "data": {
+          "arguments": [
+            "{\"listening\":{\"address\":\"0.0.0.0\",\"family\":\"IPv4\",\"port\":8080},\"release\":\"9f4aee76b44621dcd719de06d8401055bbedfddf\",\"runId\":\"ci-fix\"}"
+          ],
+          "logger": "console"
+        },
+        "level": "log",
+        "message": "{\"listening\":{\"address\":\"0.0.0.0\",\"family\":\"IPv4\",\"port\":8080},\"release\":\"9f4aee76b44621dcd719de06d8401055bbedfddf\",\"runId\":\"ci-fix\"}"
+      },
+      {
+        "timestamp": 1792973497.906,
+        "category": "http",
+        "message": "GET /api/search",
+        "level": "info"
+      }
+    ],
+    "request": {
+      "headers": {
+        "host": "127.0.0.1:8080",
+        "connection": "keep-alive",
+        "content-type": "application/json",
+        "x-run-id": "ci-fix",
+        "accept": "*/*",
+        "accept-language": "*",
+        "sec-fetch-mode": "cors",
+        "user-agent": "node",
+        "accept-encoding": "gzip, deflate"
+      },
+      "method": "GET",
+      "url": "http://127.0.0.1:8080/api/search?query=%D0%9A%D0%BD%D0%B8%D0%B3%D0%B0",
+      "cookies": {},
+      "query_string": "query=%D0%9A%D0%BD%D0%B8%D0%B3%D0%B0"
+    },
+    "user": {
+      "ip_address": "127.0.0.1"
+    },
+    "modules": {
+      "@sentry/node": "11.9.0",
+      "@types/node": "26.6.5",
+      "knip": "6.43.0",
+      "oxfmt": "0.74.0",
+      "oxlint": "1.89.0",
+      "stylelint": "17.16.0",
+      "stylelint-config-standard": "40.0.0",
+      "typescript": "7.0.2",
+      "vitest": "5.0.5"
+    }
+  },
+  "model": {
+    "provider": "openai",
+    "id": "YOUR_MODEL_ID"
+  },
+  "github": {
+    "repository": "YOUR_LOGIN/incident-lab",
+    "base": "main"
+  },
+  "config": {
+    "maxTurns": 25,
+    "maxToolCalls": 50,
+    "maxModelCalls": 40,
+    "timeoutMs": 600000
+  },
+  "phase": "investigate",
+  "statePath": "var/incident-state.json"
+}

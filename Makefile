@@ -1,4 +1,4 @@
-.PHONY: setup start test lint format ingest investigate
+.PHONY: setup start test lint format ingest investigate repair
 
 INPUT ?= var/run-input.json
 MODEL ?=
@@ -31,5 +31,6 @@ format:
 ingest:
 	$(RUN) incident-agent ingest --events "$(EVENTS)" $(if $(RUN_ID),--run-id "$(RUN_ID)") $(if $(RELEASE),--release "$(RELEASE)")
 
-investigate:
-	$(RUN) $(ENV_FILE) incident-agent run --input "$(INPUT)" $(if $(MODEL),--model "$(MODEL)") $(if $(DRY_RUN),--dry-run)
+# Фаза берётся из имени цели, поле phase во входном файле менять не нужно.
+investigate repair:
+	$(RUN) $(ENV_FILE) incident-agent run --phase $@ --input "$(INPUT)" $(if $(MODEL),--model "$(MODEL)") $(if $(DRY_RUN),--dry-run)

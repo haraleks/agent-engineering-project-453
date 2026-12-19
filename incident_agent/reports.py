@@ -40,7 +40,7 @@ class ReportSchema(AgentOutputSchemaBase):
 
 
 def validate_report(
-    value: Any, evidence: Iterable[dict[str, Any]], key: str
+    value: Any, evidence: Iterable[dict[str, Any]], key: str, source_required: bool = True
 ) -> tuple[dict[str, Any] | None, str | None]:
     """Возвращает принятый отчёт либо первый код отказа в порядке контракта."""
     try:
@@ -66,6 +66,6 @@ def validate_report(
             return None, "UNKNOWN_EVIDENCE"
     if not any(kinds[ref] == "event" for fact in report.facts for ref in fact.refs):
         return None, "EVENT_EVIDENCE_REQUIRED"
-    if "source" not in kinds.values():
+    if source_required and "source" not in kinds.values():
         return None, "SOURCE_EVIDENCE_REQUIRED"
     return report.model_dump(exclude_none=True), None

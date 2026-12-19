@@ -1,6 +1,7 @@
 """Настоящая и подставная модели за одним интерфейсом SDK."""
 
 import os
+from collections.abc import Callable
 from typing import Any
 
 from agents import Model, ModelResponse, OpenAIProvider, Usage
@@ -91,3 +92,13 @@ def create_model(model: ModelConfig, config: Config) -> Model:
     # Скрытые повторы клиента обошли бы лимит обращений к модели.
     client = AsyncOpenAI(max_retries=0, timeout=timeout)
     return OpenAIProvider(openai_client=client, use_responses=True).get_model(model.id)
+
+
+def model_source(model: ModelConfig, config: Config) -> Callable[[], Model]:
+    """Модель для каждого этапа. Скриптовая одна на весь проход: её ответы идут по очереди."""
+    check_model(model)
+    if model.provider == "scripted":
+        scripted = create_model(model, config)
+        return lambda: scripted
+    # HTTP-клиент привязан к циклу событий этапа и закрывается вместе с ним.
+    return lambda: create_model(model, config)

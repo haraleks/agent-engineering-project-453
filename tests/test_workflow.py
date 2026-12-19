@@ -303,7 +303,7 @@ def test_check_operations(fake_github):
         ({"operation": "ingest"}, "INVALID_INPUT"),
         ({"operation": "ingest", "events": [EVENT]}, "INVALID_INPUT"),
         ({"operation": "run"}, "INVALID_INPUT"),
-        ({"operation": "run", "input": run_input(phase="repair")}, "PHASE_NOT_IMPLEMENTED"),
+        ({"operation": "run", "input": run_input(phase="ci")}, "PHASE_NOT_IMPLEMENTED"),
         ({"operation": "run", "input": run_input(event={"event_id": "e"})}, "INVALID_INPUT"),
     ],
 )

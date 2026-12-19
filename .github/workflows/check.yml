@@ -34,3 +34,5 @@ jobs:
           docker run --detach --name agent incident-agent
           timeout 60 sh -c 'until [ "$(docker inspect --format "{{.State.Health.Status}}" agent)" = healthy ]; do sleep 1; done'
           docker exec agent node --version | grep '^v26\.'
+      - name: Тесты с приложением проходят в образе без сети
+        run: docker run --rm --network none incident-agent make test

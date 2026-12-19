@@ -27,7 +27,7 @@ from .incidents import ingest
 from .investigate import investigate
 from .journal import Journal
 from .models import create_model, mode_of
-from .tools import ToolBox
+from .tools import REPAIR_TOOLS, ToolBox
 from .workflow import run
 from .workspace import open_workspace
 
@@ -81,10 +81,11 @@ def _tools(body: dict[str, Any]) -> dict[str, Any]:
     request = parse(ToolsInput, body)
     parse_event(request.event)
     with open_workspace(request.repository, request.event) as workspace:
-        box = ToolBox(workspace, request.event, request.config.output_bytes)
+        output_bytes = request.config.output_bytes
+        box = ToolBox(workspace, request.event, output_bytes, definitions=REPAIR_TOOLS)
         results = [box.call(call.name, call.arguments) for call in request.calls]
-        # Инструментов записи на этом шаге нет, поэтому изменений быть не может.
-        return {"results": results, "changedFiles": {}, "baseSha": workspace.base_sha}
+        changed = workspace.changed_files()
+        return {"results": results, "changedFiles": changed, "baseSha": workspace.base_sha}
 
 
 def _investigate(body: dict[str, Any]) -> dict[str, Any]:

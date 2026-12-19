@@ -4,15 +4,19 @@ import time
 from typing import Any
 from uuid import uuid4
 
+from agents import Model
+
+from .application import Application, is_test
 from .contracts import Refusal, RunInput, digest, parse, parse_event
 from .github import check_access, check_target, publish_issue
 from .incidents import incident_key
 from .investigate import investigate
 from .journal import Journal
-from .models import check_model, create_model, mode_of
+from .models import mode_of, model_source
+from .repair import repair
 from .state import State
 from .tools import ToolBox, tools_hash
-from .workspace import check_source_ref, open_workspace
+from .workspace import Workspace, check_source_ref, open_workspace
 
 ROUTES = frozenset({"/api/search", "/api/cart", "/api/orders"})
 
@@ -29,7 +33,49 @@ def _open_state(request: RunInput, key: str) -> State | None:
     return State(request.state_path, identity)
 
 
-def _investigate_phase(
+def _regression_test(
+    request: RunInput,
+    workspace: Workspace,
+    application: Application,
+    model: Model,
+    journal: Journal,
+    result: dict[str, Any],
+) -> str | None:
+    """Модель пишет тест, обычный код проверяет его на исходной версии. None означает успех."""
+    # Лимит обращений к модели общий на весь проход.
+    left = request.config.max_model_calls - result["investigation"]["turns"]
+    config = request.config.model_copy(update={"max_model_calls": left})
+    stage = repair(
+        workspace, application, request.event, result["investigation"], model, config, journal
+    )
+    result["repair"] = stage
+    result["changedFiles"] = workspace.changed_files()
+    _check_protected(workspace)
+    if stage["report"] is None:
+        return stage["stop"]
+    if not result["changedFiles"]:
+        return "NO_CHANGE"
+    tests = [path for path in result["changedFiles"] if is_test(path)]
+    if not tests:
+        return "REGRESSION_TEST_REQUIRED"
+
+    application.format(list(result["changedFiles"]))
+    result["changedFiles"] = workspace.changed_files()
+    regression = application.check_regression(tests)
+    result["regression"] = regression
+    journal.write("regression", **{k: v for k, v in regression.items() if k != "output"})
+    _check_protected(workspace)
+    return None if regression["failedOnBase"] else "REGRESSION_NOT_REPRODUCED"
+
+
+def _check_protected(workspace: Workspace) -> None:
+    """write_file таких изменений не допускает, но их мог сделать запущенный тест модели."""
+    changed = workspace.protected_changes()
+    if changed:
+        raise Refusal("PROTECTED_FILES_CHANGED", ", ".join(changed)[:600])
+
+
+def _execute(
     request: RunInput, run_id: str, key: str, journal: Journal, result: dict[str, Any]
 ) -> str:
     """Заполняет `result` по мере работы и возвращает причину остановки."""
@@ -41,28 +87,57 @@ def _investigate_phase(
             check_access(request.github)
     if request.event["tags"]["route"] not in ROUTES:
         return "UNSUPPORTED_ROUTE"
-    check_model(request.model)
+    models = model_source(request.model, request.config)
     state = _open_state(request, key)
 
     with open_workspace(request.repository, request.event, run_id) as workspace:
         result["baseSha"] = workspace.base_sha
         journal.write("workspace", baseSha=workspace.base_sha)
+        application = Application(workspace)
+        if request.phase == "repair":
+            application.install()
+            result["baselineChecks"] = application.run_checks()
+            passed = result["baselineChecks"]["passed"]
+            journal.write("baselineChecks", passed=passed)
+            _check_protected(workspace)
+            if not passed:
+                return "BASE_CHECKS_FAILED"
+
         box = ToolBox(workspace, request.event, request.config.output_bytes)
-        model = create_model(request.model, request.config)
-        stage = investigate(box, model, request.config, journal)
-    result["investigation"] = stage
-    if stage["report"] is None:
-        return stage["stop"]
-    # Issue с вопросами нужна и при нехватке данных, но исправлять по такому отчёту нельзя.
-    missing = "NEEDS_CONTEXT" if stage["report"].get("decision") == "needs_context" else None
+        stage = investigate(box, models(), request.config, journal)
+        result["investigation"] = stage
+        if stage["report"] is None:
+            return stage["stop"]
+        # Issue с вопросами нужна и при нехватке данных, но исправлять по такому отчёту нельзя.
+        missing = "NEEDS_CONTEXT" if stage["report"].get("decision") == "needs_context" else None
+        stop = _publish(request, key, state, journal, result, missing)
+        if missing or request.phase == "investigate":
+            return stop
+
+        failure = _regression_test(request, workspace, application, models(), journal, result)
+        if failure:
+            return failure
+        if state:
+            publication = result.get("publication", {})
+            state.save("REGRESSION_REPRODUCED", result["baseSha"], publication)
+        return "DRY_RUN" if request.dry_run else "REGRESSION_REPRODUCED"
+
+
+def _publish(
+    request: RunInput,
+    key: str,
+    state: State | None,
+    journal: Journal,
+    result: dict[str, Any],
+    missing: str | None,
+) -> str:
     if request.dry_run:
         return missing or "DRY_RUN"
-
+    stage = result["investigation"]
     stop = missing or "INVESTIGATED"
-    publication: dict[str, Any] = {}
     # Issue уже создана прошлым запуском: недоступный сейчас GitHub не отменяет эту стадию.
     if state and not state.saved.get("publication"):
-        state.save(stop, result["baseSha"], publication)
+        state.save(stop, result["baseSha"], {})
     if request.github:
         publication = publish_issue(
             stage["report"], stage["evidence"], key, request.github, journal
@@ -78,7 +153,7 @@ def run(value: Any) -> dict[str, Any]:
     started = time.monotonic()
     request = parse(RunInput, value)
     parse_event(request.event)
-    if request.phase != "investigate":
+    if request.phase == "ci":
         raise Refusal("PHASE_NOT_IMPLEMENTED", f"phase={request.phase}")
 
     run_id = uuid4().hex
@@ -101,7 +176,7 @@ def run(value: Any) -> dict[str, Any]:
         event=request.event["event_id"],
     )
     try:
-        result["stop"] = _investigate_phase(request, run_id, key, journal, result)
+        result["stop"] = _execute(request, run_id, key, journal, result)
     except Refusal as refusal:
         result["stop"] = refusal.code
         if refusal.detail:

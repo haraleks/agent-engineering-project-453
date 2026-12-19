@@ -5,6 +5,7 @@ from http.server import ThreadingHTTPServer
 
 import pytest
 
+from incident_agent.cli import main
 from incident_agent.server import MAX_BODY_BYTES, Handler, check
 from incident_agent.workflow import run
 from incident_agent.workspace import var_dir
@@ -119,6 +120,66 @@ def test_state_of_another_incident_is_not_overwritten(fake_github, tmp_path):
     other = run({**value, "event": {**EVENT, "release": "c" * 40}})
     assert other["stop"] == "STATE_INPUT_MISMATCH"
     assert state_path.read_text() == before
+
+
+def test_lost_state_file_is_restored_from_github(fake_github, tmp_path):
+    state_path = tmp_path / "state.json"
+    value = run_input(github=fake_github.target(), statePath=str(state_path))
+    first = run(value)
+    state_path.unlink()
+    run(value)
+    assert json.loads(state_path.read_text())["publication"] == first["publication"]
+    assert len(fake_github.issues) == 1
+
+
+def test_lost_response_restores_link_in_state(fake_github, tmp_path):
+    state_path = tmp_path / "state.json"
+    value = run_input(github=fake_github.target(), statePath=str(state_path))
+    fake_github.lose_response = True
+    first, second = run(value), run(value)
+    assert first["stop"] == "ISSUE_OPENED"
+    assert first["publication"] == second["publication"]
+    assert json.loads(state_path.read_text())["publication"] == first["publication"]
+    assert len(fake_github.issues) == 1
+
+
+def test_unavailable_github_keeps_reached_stage(fake_github, tmp_path):
+    state_path = tmp_path / "state.json"
+    unavailable = {**fake_github.target(), "apiBase": "http://127.0.0.1:9"}
+    value = run_input(statePath=str(state_path))
+
+    assert run({**value, "github": unavailable})["stop"] == "GITHUB_UNAVAILABLE"
+    assert json.loads(state_path.read_text())["stage"] == "INVESTIGATED"
+
+    run({**value, "github": fake_github.target()})
+    before = state_path.read_text()
+    assert run({**value, "github": unavailable})["stop"] == "GITHUB_UNAVAILABLE"
+    assert state_path.read_text() == before
+    assert json.loads(before)["stage"] == "ISSUE_OPENED"
+
+
+def test_dry_run_flag_keeps_existing_state(fake_github, tmp_path, monkeypatch, capsys):
+    state_path = tmp_path / "state.json"
+    value = run_input(github=fake_github.target(), statePath=str(state_path))
+    run(value)
+    before, requests = state_path.read_text(), len(fake_github.requests)
+
+    input_path = tmp_path / "input.json"
+    input_path.write_text(json.dumps(value))
+    monkeypatch.setattr(
+        "sys.argv", ["incident-agent", "run", "--input", str(input_path), "--dry-run"]
+    )
+    with pytest.raises(SystemExit) as finished:
+        main()
+    assert finished.value.code == 0
+
+    result = json.loads(capsys.readouterr().out)
+    assert result["stop"] == "DRY_RUN"
+    assert "publication" not in result
+    saved = json.loads((var_dir() / "runs" / result["runId"] / "result.json").read_text())
+    assert saved["investigation"]["report"]["incidentKey"] == KEY
+    assert state_path.read_text() == before
+    assert len(fake_github.requests) == requests
 
 
 def test_secrets_do_not_leak_to_files_or_issue(fake_github, tmp_path, monkeypatch):

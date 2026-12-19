@@ -60,7 +60,8 @@ def _investigate_phase(
 
     stop = missing or "INVESTIGATED"
     publication: dict[str, Any] = {}
-    if state:
+    # Issue уже создана прошлым запуском: недоступный сейчас GitHub не отменяет эту стадию.
+    if state and not state.saved.get("publication"):
         state.save(stop, result["baseSha"], publication)
     if request.github:
         publication = publish_issue(

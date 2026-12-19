@@ -113,7 +113,7 @@ def test_tool_loop_and_report(claude):
     assert (stage["inputTokens"], stage["outputTokens"]) == (200, 10)
 
     first, second = claude.requests
-    assert {tool["name"] for tool in first["tools"]} == {"read_event", "read_file"}
+    assert {tool["name"] for tool in first["tools"]} == {"read_event", "list_files", "read_file"}
     assert all(tool["strict"] for tool in first["tools"])
     schema = first["output_config"]["format"]["schema"]
     assert set(schema["required"]) == set(schema["properties"])

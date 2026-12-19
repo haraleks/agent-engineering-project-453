@@ -108,7 +108,8 @@ def test_live_provider_passes_strict_schema_and_tools(openai_api):
     assert result["investigation"]["report"] == make_report()
     assert result["investigation"]["inputTokens"] == 200
 
-    assert {tool["name"] for tool in seen[0]["tools"]} == {"read_event", "read_file"}
+    names = {tool["name"] for tool in seen[0]["tools"]}
+    assert names == {"read_event", "list_files", "read_file"}
     assert all(tool["strict"] for tool in seen[0]["tools"])
     output_format = seen[0]["text"]["format"]
     assert output_format["strict"] is True

@@ -51,6 +51,8 @@ def validate_report(
         report.incidentKey != key
         or not report.title.strip()
         or len(report.title) > MAX_TITLE_LENGTH
+        # Гипотеза без словесного способа проверки бесполезна: "", "1", "-".
+        or not all(any(map(str.isalpha, item.check)) for item in report.hypotheses)
     ):
         return None, "INVALID_REPORT"
 

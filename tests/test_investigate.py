@@ -72,6 +72,13 @@ BROKEN = make_report(
         (make_report(title="x" * 201), "INVALID_REPORT"),
         (make_report(decision="ignore"), "INVALID_REPORT"),
         (make_report(facts=[{"claim": "a", "refs": "event:e1"}]), "INVALID_REPORT"),
+        *(
+            (
+                make_report(hypotheses=[{"claim": "a", "refs": ["event:e1"], "check": check}]),
+                "INVALID_REPORT",
+            )
+            for check in ("", "1", " - ")
+        ),
         (make_report(facts=[{"claim": " ", "refs": ["event:e1"]}]), "UNKNOWN_EVIDENCE"),
         (make_report(facts=[{"claim": "a", "refs": []}]), "UNKNOWN_EVIDENCE"),
         (make_report(facts=[{"claim": "a", "refs": ["event:e2"]}]), "UNKNOWN_EVIDENCE"),

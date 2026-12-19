@@ -104,7 +104,10 @@ class Claim(BaseModel):
 
 
 class Hypothesis(Claim):
-    check: str
+    # Без пояснения модель однажды вернула в этом поле "1".
+    check: str = Field(
+        description="Действие и ожидаемый результат, которые подтвердят или опровергнут гипотезу"
+    )
 
 
 class Report(BaseModel):

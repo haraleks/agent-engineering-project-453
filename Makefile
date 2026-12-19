@@ -1,7 +1,10 @@
-.PHONY: setup start test lint format investigate
+.PHONY: setup start test lint format ingest investigate
 
 INPUT ?= var/run-input.json
 MODEL ?=
+EVENTS ?= ../incident-lab/var/events.jsonl
+RUN_ID ?=
+RELEASE ?=
 
 # Файл .env необязателен: в контейнере и CI переменные приходят из окружения.
 ENV_FILE := $(if $(wildcard .env),--env-file .env)
@@ -23,6 +26,9 @@ lint:
 format:
 	$(RUN) ruff check --fix .
 	$(RUN) ruff format .
+
+ingest:
+	$(RUN) incident-agent ingest --events "$(EVENTS)" $(if $(RUN_ID),--run-id "$(RUN_ID)") $(if $(RELEASE),--release "$(RELEASE)")
 
 investigate:
 	$(RUN) $(ENV_FILE) incident-agent run --input "$(INPUT)" $(if $(MODEL),--model "$(MODEL)")

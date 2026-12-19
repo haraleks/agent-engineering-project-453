@@ -53,10 +53,12 @@ def _investigate_phase(
     result["investigation"] = stage
     if stage["report"] is None:
         return stage["stop"]
+    # Issue с вопросами нужна и при нехватке данных, но исправлять по такому отчёту нельзя.
+    missing = "NEEDS_CONTEXT" if stage["report"].get("decision") == "needs_context" else None
     if request.dry_run:
-        return "DRY_RUN"
+        return missing or "DRY_RUN"
 
-    stop = "INVESTIGATED"
+    stop = missing or "INVESTIGATED"
     publication: dict[str, Any] = {}
     if state:
         state.save(stop, result["baseSha"], publication)
@@ -65,7 +67,7 @@ def _investigate_phase(
             stage["report"], stage["evidence"], key, request.github, journal
         )
         result["publication"] = publication
-        stop = "ISSUE_OPENED"
+        stop = missing or "ISSUE_OPENED"
         if state:
             state.save(stop, result["baseSha"], publication)
     return stop

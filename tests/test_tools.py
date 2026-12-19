@@ -63,6 +63,13 @@ def test_range_limit_is_eighty_lines(box):
         ".git/config",
         "src/.GIT/config",
         "src/node_modules/a.js",
+        "src/.npmrc",
+        "src/.gitignore",
+        "tests/.private/a.ts",
+        "src/server.pem",
+        "src/Server.KEY",
+        "tests/id_rsa",
+        ".github/workflows/check.yml",
         "src\\search.ts",
         "src//search.ts",
         "src",
@@ -164,3 +171,26 @@ def test_ref_must_match_release(event, mode):
     repository = Repository(ref="a" * 40, **source)
     with pytest.raises(Refusal, match="SOURCE_REF_MISMATCH"), open_workspace(repository, event):
         pass
+
+
+def test_list_files_matches_what_read_file_allows(event, tmp_path):
+    hidden = ["secret.txt", ".gitignore", ".github/a.yml", "src/.npmrc", "src/key.pem", "docs/a.md"]
+    visible = ["README.md", "package.json", "public/api.js", "src/a/b.ts", "src/z.ts", "tests/a.ts"]
+    files = dict.fromkeys([*hidden, *reversed(visible)], "x\n")
+    with open_workspace(Repository(files=files), event) as workspace:
+        (tmp_path / "outside.ts").write_text("secret")
+        (workspace.root / "src/link.ts").symlink_to(tmp_path / "outside.ts")
+        (workspace.root / "src/dir").symlink_to(tmp_path)
+        box = ToolBox(workspace, event, 26_000)
+        # Список не даёт свидетельств: имя файла ничего не доказывает.
+        assert box.call("list_files", {}) == {"ok": True, "data": visible}
+        assert box.evidence == {}
+        assert all(read(box, path)["ok"] for path in visible)
+        assert not any(read(box, path)["ok"] for path in hidden)
+
+
+def test_list_files_ignores_linked_root(event, tmp_path):
+    with open_workspace(Repository(files={"src/a.ts": "x"}), event) as workspace:
+        (tmp_path / "outside.ts").write_text("secret")
+        (workspace.root / "public").symlink_to(tmp_path)
+        assert ToolBox(workspace, event, 26_000).call("list_files", {})["data"] == ["src/a.ts"]

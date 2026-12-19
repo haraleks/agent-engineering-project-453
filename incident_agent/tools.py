@@ -1,8 +1,10 @@
 """Инструменты чтения. Один и тот же `call` обслуживает SDK и операцию `tools`."""
 
 import hashlib
+import os
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -14,6 +16,8 @@ MAX_LINES = 80
 MAX_FILE_BYTES = 128_000
 READABLE_DIRECTORIES = frozenset({"src", "public", "tests"})
 READABLE_FILES = frozenset({"README.md", "README", "Makefile", "package.json", "tsconfig.json"})
+KEY_FILE_SUFFIXES = (".pem", ".key", ".p12", ".pfx", ".jks", ".keystore")
+KEY_FILE_NAMES = frozenset({"id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"})
 
 TOOL_DEFINITIONS: list[dict[str, Any]] = [
     {
@@ -21,6 +25,19 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
         "description": (
             "Возвращает событие ошибки целиком: исключение, стек, breadcrumbs, запрос. "
             "Свидетельство имеет id вида event:EVENT_ID."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {},
+            "required": [],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "list_files",
+        "description": (
+            "Возвращает отсортированный список путей приложения, доступных read_file. "
+            "Список помогает выбрать файлы, но свидетельством не является."
         ),
         "parameters": {
             "type": "object",
@@ -69,6 +86,23 @@ class ReadFileArguments(BaseModel):
     last: int | None = Field(None, alias="to", ge=1)
 
 
+def readable_parts(path: str) -> tuple[str, ...] | None:
+    """Части пути, который разрешено читать. Одно правило для списка файлов и для чтения."""
+    parts = safe_parts(path)
+    if parts is None:
+        return None
+    if path in READABLE_FILES:
+        return parts
+    if len(parts) < 2 or parts[0] not in READABLE_DIRECTORIES:
+        return None
+    name = parts[-1].casefold()
+    # Скрытые файлы и ключи могут лежать и в src: .npmrc, .gitignore, server.pem.
+    hidden = any(part.startswith(".") for part in parts)
+    if hidden or name in KEY_FILE_NAMES or name.endswith(KEY_FILE_SUFFIXES):
+        return None
+    return parts
+
+
 def tools_hash() -> str:
     return digest(TOOL_DEFINITIONS)
 
@@ -84,14 +118,20 @@ class ToolBox:
 
     def call(self, name: str, arguments: Any) -> dict[str, Any]:
         """Исполняет вызов, записывает его в trace и запоминает свидетельства."""
-        handler = {"read_event": self._read_event, "read_file": self._read_file}.get(name)
+        handler = {
+            "read_event": self._read_event,
+            "list_files": self._list_files,
+            "read_file": self._read_file,
+        }.get(name)
         try:
             if handler is None:
                 raise ToolError("TOOL_DENIED")
             if not isinstance(arguments, dict):
                 raise ToolError("INVALID_ARGUMENTS")
             data, evidence = handler(arguments)
-            result: dict[str, Any] = {"ok": True, "data": data, "evidence": [evidence]}
+            result: dict[str, Any] = {"ok": True, "data": data}
+            if evidence:
+                result["evidence"] = [evidence]
         except ToolError as error:
             result = {"ok": False, "error": str(error)}
         if len(to_json(result).encode("utf-8", "surrogatepass")) > self.output_bytes:
@@ -114,16 +154,28 @@ class ToolBox:
             "value": self.event,
         }
 
+    def _list_files(self, arguments: dict[str, Any]) -> tuple[Any, None]:
+        root = self.workspace.root
+        candidates = [root / name for name in READABLE_FILES]
+        for name in READABLE_DIRECTORIES:
+            # os.walk не заходит в каталоги-ссылки, но сам начальный каталог проверить нужно.
+            if not (root / name).is_symlink():
+                for directory, _, files in os.walk(root / name):
+                    candidates += [Path(directory, file) for file in files]
+        paths = [
+            candidate.relative_to(root).as_posix()
+            for candidate in candidates
+            if candidate.is_file() and not candidate.is_symlink()
+        ]
+        return sorted(path for path in paths if readable_parts(path)), None
+
     def _read_file(self, arguments: dict[str, Any]) -> tuple[Any, dict[str, Any]]:
         try:
             request = ReadFileArguments.model_validate(arguments)
         except ValidationError:
             raise ToolError("INVALID_ARGUMENTS") from None
-        parts = safe_parts(request.path)
-        readable = parts is not None and (
-            (len(parts) > 1 and parts[0] in READABLE_DIRECTORIES) or request.path in READABLE_FILES
-        )
-        target = self.workspace.resolve(parts) if parts and readable else None
+        parts = readable_parts(request.path)
+        target = self.workspace.resolve(parts) if parts else None
         if target is None:
             raise ToolError("PATH_DENIED")
 

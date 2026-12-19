@@ -16,6 +16,10 @@ TEMPLATE_REPOSITORY = "hexlet-components/incident-lab"
 PAGE_SIZE = 100
 MAX_PAGES = 50
 LOOKUP_DELAYS = (0.0, 1.0, 2.0)
+DECISIONS = {
+    "repair": "данных достаточно для исправления",
+    "needs_context": "данных не хватает, нужны ответы на вопросы",
+}
 
 
 def check_target(github: GitHubTarget) -> None:
@@ -170,6 +174,7 @@ def _issue_body(
             f"- Событие: `event:{event.get('event_id')}`",
             f"- Маршрут: `{route}`",
             f"- Релиз: `{release}`",
+            f"- Решение: {DECISIONS[report.get('decision') or 'repair']}",
             "",
             "## Факты",
             *bullets(report["facts"]),

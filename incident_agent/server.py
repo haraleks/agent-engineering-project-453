@@ -23,6 +23,7 @@ from .contracts import (
     parse_event,
 )
 from .github import publish_issue
+from .incidents import ingest
 from .investigate import investigate
 from .journal import Journal
 from .models import create_model, mode_of
@@ -47,6 +48,16 @@ class InvestigateInput(StageInput):
     model: ModelConfig
 
 
+class IngestFilters(Contract):
+    run_id: str | None = None
+    release: str | None = None
+
+
+class IngestInput(Contract):
+    events: str
+    filters: IngestFilters | None = None
+
+
 class EvidenceItem(Contract):
     id: str
     kind: str
@@ -58,6 +69,12 @@ class PublishInput(Contract):
     evidence: list[EvidenceItem]
     incident_key: str
     github: GitHubTarget
+
+
+def _ingest(body: dict[str, Any]) -> dict[str, Any]:
+    request = parse(IngestInput, body)
+    filters = request.filters or IngestFilters()
+    return ingest(request.events, filters.run_id, filters.release)
 
 
 def _tools(body: dict[str, Any]) -> dict[str, Any]:
@@ -91,6 +108,7 @@ def _publish_issue(body: dict[str, Any]) -> dict[str, Any]:
 
 
 OPERATIONS: dict[str, Callable[[dict[str, Any]], dict[str, Any]]] = {
+    "ingest": _ingest,
     "tools": _tools,
     "investigate": _investigate,
     "publish_issue": _publish_issue,
@@ -103,8 +121,7 @@ def check(body: Any) -> dict[str, Any]:
     operation = body.get("operation") if isinstance(body, dict) else None
     handler = OPERATIONS.get(operation) if isinstance(operation, str) else None
     if handler is None:
-        code = "OPERATION_NOT_IMPLEMENTED" if operation == "ingest" else "UNKNOWN_OPERATION"
-        return {"error": code}
+        return {"error": "UNKNOWN_OPERATION"}
     try:
         return handler(body)
     except Refusal as refusal:

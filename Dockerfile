@@ -15,6 +15,14 @@ RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
     && node --version \
     && pnpm --version
 
+# Приложение устанавливается в рабочей копии без сети, поэтому пакеты кладутся в образ заранее.
+ENV APP_PNPM_STORE=/opt/incident-pnpm-store
+COPY application/package.json application/pnpm-lock.yaml /tmp/application/
+RUN cd /tmp/application \
+    && pnpm install --frozen-lockfile --ignore-scripts --store-dir "$APP_PNPM_STORE" \
+        --config.cacheDir="$APP_PNPM_STORE/cache" \
+    && rm -rf /tmp/application
+
 ENV UV_PYTHON_DOWNLOADS=never \
     UV_LINK_MODE=copy \
     HOST=0.0.0.0 \

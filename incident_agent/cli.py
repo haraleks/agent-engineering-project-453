@@ -7,10 +7,13 @@ from pathlib import Path
 
 from .contracts import Refusal
 from .incidents import ingest
+from .process import handle_termination
 from .server import serve
 from .workflow import run
 
-SUCCESS = frozenset({"ISSUE_OPENED", "INVESTIGATED", "NEEDS_CONTEXT", "DRY_RUN"})
+SUCCESS = frozenset(
+    {"ISSUE_OPENED", "INVESTIGATED", "NEEDS_CONTEXT", "DRY_RUN", "REGRESSION_REPRODUCED"}
+)
 
 
 def _print(value: object) -> None:
@@ -43,9 +46,13 @@ def main() -> None:
     run_parser.add_argument("--input", required=True, help="Файл вида examples/run-input.json")
     run_parser.add_argument("--model", help="Заменяет model.id из файла")
     run_parser.add_argument(
+        "--phase", choices=["investigate", "repair"], help="Заменяет phase из файла"
+    )
+    run_parser.add_argument(
         "--dry-run", action="store_true", help="Расследование и отчёт без записи в GitHub"
     )
     options = parser.parse_args()
+    handle_termination()
 
     if options.command == "serve":
         serve()
@@ -60,11 +67,15 @@ def main() -> None:
         parser.error(f"не удалось прочитать {options.input}: {error}")
     if options.model and isinstance(value, dict) and isinstance(value.get("model"), dict):
         value["model"]["id"] = options.model
+    if options.phase and isinstance(value, dict):
+        value["phase"] = options.phase
     if options.dry_run and isinstance(value, dict):
         value["dryRun"] = True
     try:
         result = run(value)
     except Refusal as refusal:
         result = refusal.as_error()
+    except KeyboardInterrupt:
+        sys.exit("остановлено")
     _print(result)
     sys.exit(0 if result.get("stop") in SUCCESS else 1)

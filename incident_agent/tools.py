@@ -1,7 +1,9 @@
-"""Инструменты чтения. Один и тот же `call` обслуживает SDK и операцию `tools`."""
+"""Инструменты модели. Один и тот же `call` обслуживает SDK и операцию `tools`."""
 
 import hashlib
 import os
+import threading
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -9,8 +11,9 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from .contracts import digest, to_json
-from .workspace import Workspace, safe_parts
+from .application import COMMAND_TIMEOUT_SECONDS, Application
+from .contracts import Refusal, digest, to_json
+from .workspace import WRITABLE_DIRECTORIES, Workspace, safe_parts
 
 MAX_LINES = 80
 MAX_FILE_BYTES = 128_000
@@ -19,7 +22,7 @@ READABLE_FILES = frozenset({"README.md", "README", "Makefile", "package.json", "
 KEY_FILE_SUFFIXES = (".pem", ".key", ".p12", ".pfx", ".jks", ".keystore")
 KEY_FILE_NAMES = frozenset({"id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"})
 
-TOOL_DEFINITIONS: list[dict[str, Any]] = [
+READ_TOOLS: list[dict[str, Any]] = [
     {
         "name": "read_event",
         "description": (
@@ -73,6 +76,40 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
     },
 ]
 
+REPAIR_TOOLS: list[dict[str, Any]] = [
+    *READ_TOOLS,
+    {
+        "name": "write_file",
+        "description": (
+            "Записывает файл приложения целиком, прежнее содержимое заменяется. "
+            "Доступны src/, public/ и новые файлы в tests/. "
+            "Существующие тесты и src/telemetry.ts менять нельзя, отказ PATH_DENIED."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "Путь от корня приложения"},
+                "content": {"type": "string", "description": "Полное новое содержимое файла"},
+            },
+            "required": ["path", "content"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "run_checks",
+        "description": (
+            "Форматирует изменённые файлы, запускает все тесты приложения, а если они прошли, "
+            "то и линтер с проверкой типов. Возвращает passed и конец вывода."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {},
+            "required": [],
+            "additionalProperties": False,
+        },
+    },
+]
+
 
 class ToolError(Exception):
     pass
@@ -84,6 +121,13 @@ class ReadFileArguments(BaseModel):
     path: str
     first: int | None = Field(None, alias="from", ge=1)
     last: int | None = Field(None, alias="to", ge=1)
+
+
+class WriteFileArguments(BaseModel):
+    model_config = ConfigDict(strict=True)
+
+    path: str
+    content: str
 
 
 def readable_parts(path: str) -> tuple[str, ...] | None:
@@ -103,8 +147,8 @@ def readable_parts(path: str) -> tuple[str, ...] | None:
     return parts
 
 
-def tools_hash() -> str:
-    return digest(TOOL_DEFINITIONS)
+def tools_hash(definitions: list[dict[str, Any]] = REPAIR_TOOLS) -> str:
+    return digest(definitions)
 
 
 @dataclass
@@ -112,9 +156,19 @@ class ToolBox:
     workspace: Workspace
     event: dict[str, Any]
     output_bytes: int
+    definitions: list[dict[str, Any]] = field(default_factory=lambda: READ_TOOLS)
+    # Свидетельства прошлого этапа: на них можно ссылаться, но этот этап их не получал.
+    inherited: dict[str, dict[str, Any]] = field(default_factory=dict)
+    application: Application | None = None
+    # Момент time.monotonic(), к которому обязан закончиться любой вызов.
+    deadline: float | None = None
+    stop: threading.Event = field(default_factory=threading.Event)
     evidence: dict[str, dict[str, Any]] = field(default_factory=dict)
     trace: list[dict[str, Any]] = field(default_factory=list)
     on_call: Callable[[dict[str, Any]], None] = lambda entry: None
+
+    def known_evidence(self) -> dict[str, dict[str, Any]]:
+        return {**self.inherited, **self.evidence}
 
     def call(self, name: str, arguments: Any) -> dict[str, Any]:
         """Исполняет вызов, записывает его в trace и запоминает свидетельства."""
@@ -122,9 +176,12 @@ class ToolBox:
             "read_event": self._read_event,
             "list_files": self._list_files,
             "read_file": self._read_file,
+            "write_file": self._write_file,
+            "run_checks": self._run_checks,
         }.get(name)
+        allowed = any(definition["name"] == name for definition in self.definitions)
         try:
-            if handler is None:
+            if handler is None or not allowed:
                 raise ToolError("TOOL_DENIED")
             if not isinstance(arguments, dict):
                 raise ToolError("INVALID_ARGUMENTS")
@@ -132,7 +189,7 @@ class ToolBox:
             result: dict[str, Any] = {"ok": True, "data": data}
             if evidence:
                 result["evidence"] = [evidence]
-        except ToolError as error:
+        except (ToolError, Refusal) as error:
             result = {"ok": False, "error": str(error)}
         if len(to_json(result).encode("utf-8", "surrogatepass")) > self.output_bytes:
             result = {
@@ -202,3 +259,36 @@ class ToolBox:
         version = hashlib.sha256("\n".join(lines).encode("utf-8")).hexdigest()[:12]
         identifier = f"source:{request.path}:{first}-{last}:{version}"
         return data, {"id": identifier, "kind": "source", "value": data}
+
+    def _write_file(self, arguments: dict[str, Any]) -> tuple[Any, None]:
+        try:
+            request = WriteFileArguments.model_validate(arguments)
+            content = request.content.encode("utf-8")
+        except ValidationError, UnicodeEncodeError:
+            raise ToolError("INVALID_ARGUMENTS") from None
+        parts = readable_parts(request.path)
+        writable = parts and len(parts) > 1 and parts[0] in WRITABLE_DIRECTORIES
+        if not writable or self.workspace.is_protected(request.path):
+            raise ToolError("PATH_DENIED")
+        if len(content) > MAX_FILE_BYTES:
+            raise ToolError("FILE_LIMIT")
+        try:
+            self.workspace.write(request.path, content)
+        except OSError, Refusal:
+            # По пути есть ссылка, вместо файла указан каталог, или часть пути уже занята файлом.
+            raise ToolError("PATH_DENIED") from None
+        return {"written": request.path}, None
+
+    def _run_checks(self, arguments: dict[str, Any]) -> tuple[Any, None]:
+        if self.application is None:
+            self.application = Application(self.workspace, self.stop)
+        self.application.stop = self.stop
+        self.application.install(self._time_left())
+        self.application.format(list(self.workspace.changed_files()), self._time_left())
+        return self.application.run_checks(self._time_left()), None
+
+    def _time_left(self) -> float:
+        """Команда не должна пережить этап, поэтому её лимит не больше остатка времени."""
+        if self.deadline is None:
+            return COMMAND_TIMEOUT_SECONDS
+        return min(COMMAND_TIMEOUT_SECONDS, max(0.0, self.deadline - time.monotonic()))

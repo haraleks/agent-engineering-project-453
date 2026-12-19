@@ -1,5 +1,6 @@
 """Отдельная Git-копия приложения для одного запуска."""
 
+import hashlib
 import os
 import re
 import shutil
@@ -14,6 +15,8 @@ from uuid import uuid4
 from .contracts import Refusal, Repository
 
 GIT_TIMEOUT_SECONDS = 120
+WRITABLE_DIRECTORIES = ("src", "public", "tests")
+TELEMETRY = "src/telemetry.ts"
 
 
 def var_dir() -> Path:
@@ -102,9 +105,99 @@ def _write_files(files: dict[str, str], directory: Path) -> None:
 
 
 class Workspace:
+    """Копия приложения в `root`. В `directory` рядом лежат файлы, которых нет в репозитории.
+
+    Исходное содержимое хранится в памяти агента: тест модели исполняется с правами
+    пользователя и мог бы изменить не только файлы копии, но и её каталог .git.
+    """
+
     def __init__(self, root: Path, base_sha: str) -> None:
         self.root = root
+        self.directory = root.parent
         self.base_sha = base_sha
+        self.base = self._contents(WRITABLE_DIRECTORIES)
+        tests = {path.casefold() for path in self.base if path.startswith("tests/")}
+        self._protected = {TELEMETRY, *tests}
+        self._service = self._service_digests()
+
+    def _contents(self, directories: tuple[str, ...]) -> dict[str, bytes]:
+        found = {}
+        for name in directories:
+            if (self.root / name).is_symlink():
+                continue
+            for directory, _, files in os.walk(self.root / name):
+                for file in files:
+                    path = Path(directory, file)
+                    if path.is_file() and not path.is_symlink():
+                        found[path.relative_to(self.root).as_posix()] = path.read_bytes()
+        return found
+
+    def _service_digests(self) -> dict[str, str]:
+        """Хеши всех файлов вне рабочих каталогов, включая CI и настройки Git."""
+        digests = {}
+        skipped = {*WRITABLE_DIRECTORIES, "node_modules", ".git/objects", ".git/logs"}
+        for directory, names, files in os.walk(self.root):
+            parent = Path(directory).relative_to(self.root)
+            names[:] = [name for name in names if (parent / name).as_posix() not in skipped]
+            for file in files:
+                relative = (parent / file).as_posix()
+                path = Path(directory, file)
+                if relative == ".git/index":
+                    continue
+                content = os.readlink(path).encode() if path.is_symlink() else path.read_bytes()
+                digests[relative] = hashlib.sha256(content).hexdigest()
+        return digests
+
+    def is_protected(self, path: str) -> bool:
+        """Телеметрия и существующие тесты. На macOS Telemetry.ts и telemetry.ts один файл."""
+        return path.casefold() in self._protected
+
+    def changed_files(self) -> dict[str, str]:
+        """Полное содержимое файлов src, public и tests, которые отличаются от базы."""
+        current = self._contents(WRITABLE_DIRECTORIES)
+        return {
+            path: content.decode("utf-8", "replace")
+            for path, content in sorted(current.items())
+            if self.base.get(path) != content
+        }
+
+    def protected_changes(self) -> list[str]:
+        """Изменённые или пропавшие файлы, которые обязаны остаться исходными."""
+        current = self._contents(WRITABLE_DIRECTORIES)
+        changed = {
+            path
+            for path, content in self.base.items()
+            if path not in current or (self.is_protected(path) and current[path] != content)
+        }
+        service = self._service_digests()
+        changed |= {path for path, value in self._service.items() if service.get(path) != value}
+        return sorted(changed)
+
+    def write(self, path: str, content: bytes) -> None:
+        target = self.resolve(tuple(path.split("/")))
+        if target is None:
+            raise Refusal("PATH_DENIED", path[:200])
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(content)
+
+    def _replace_sources(self, contents: dict[str, bytes]) -> None:
+        current = self._contents(("src", "public"))
+        for path in current.keys() - contents.keys():
+            (self.root / path).unlink()
+        for path, content in contents.items():
+            if current.get(path) != content:
+                self.write(path, content)
+
+    @contextmanager
+    def base_sources(self) -> Iterator[None]:
+        """Временно возвращает src и public к базе. Новые тесты остаются на месте."""
+        candidate = self._contents(("src", "public"))
+        original = {path: text for path, text in self.base.items() if not path.startswith("tests/")}
+        self._replace_sources(original)
+        try:
+            yield
+        finally:
+            self._replace_sources(candidate)
 
     def resolve(self, parts: tuple[str, ...]) -> Path | None:
         """Путь внутри копии. Символическая ссылка на любом уровне считается отказом."""
@@ -122,7 +215,8 @@ def open_workspace(
 ) -> Iterator[Workspace]:
     """Создаёт копию, сверяет ревизию с релизом события и удаляет копию после работы."""
     check_source_ref(repository, event)
-    directory = var_dir() / "work" / (run_id or uuid4().hex)
+    container = var_dir() / "work" / (run_id or uuid4().hex)
+    directory = container / "app"
     directory.mkdir(parents=True)
     try:
         if repository.files is not None:
@@ -137,6 +231,10 @@ def open_workspace(
         base_sha = _git(directory, "rev-parse", "HEAD")
         if repository.files is None and base_sha != event["release"]:
             raise Refusal("SOURCE_REF_MISMATCH")
+        # В режиме files .gitignore может не быть, а линтер и Git не должны видеть пакеты.
+        exclude = directory / ".git/info/exclude"
+        exclude.parent.mkdir(exist_ok=True)
+        exclude.write_text("/node_modules/\n", encoding="utf-8")
         yield Workspace(directory, base_sha)
     finally:
-        shutil.rmtree(directory, ignore_errors=True)
+        shutil.rmtree(container, ignore_errors=True)

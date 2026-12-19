@@ -39,10 +39,13 @@ class Journal:
     def tool(self, entry: dict[str, Any]) -> None:
         """Содержимое файлов остаётся в result.json, здесь только сам факт и его исход."""
         result = entry["result"]
+        args = entry["args"]
+        if isinstance(args, dict) and isinstance(args.get("content"), str):
+            args = {**args, "content": f"{len(args['content'])} символов"}
         self.write(
             "tool",
             name=entry["name"],
-            args=entry["args"],
+            args=args,
             ok=result["ok"],
             error=result.get("error"),
             evidence=[item["id"] for item in result.get("evidence", [])],

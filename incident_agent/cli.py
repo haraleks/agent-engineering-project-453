@@ -42,6 +42,9 @@ def main() -> None:
     run_parser = commands.add_parser("run", help="Один проход workflow по JSON-файлу")
     run_parser.add_argument("--input", required=True, help="Файл вида examples/run-input.json")
     run_parser.add_argument("--model", help="Заменяет model.id из файла")
+    run_parser.add_argument(
+        "--dry-run", action="store_true", help="Расследование и отчёт без записи в GitHub"
+    )
     options = parser.parse_args()
 
     if options.command == "serve":
@@ -57,6 +60,8 @@ def main() -> None:
         parser.error(f"не удалось прочитать {options.input}: {error}")
     if options.model and isinstance(value, dict) and isinstance(value.get("model"), dict):
         value["model"]["id"] = options.model
+    if options.dry_run and isinstance(value, dict):
+        value["dryRun"] = True
     try:
         result = run(value)
     except Refusal as refusal:

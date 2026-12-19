@@ -2,6 +2,7 @@
 
 INPUT ?= var/run-input.json
 MODEL ?=
+DRY_RUN ?=
 EVENTS ?= ../incident-lab/var/events.jsonl
 RUN_ID ?=
 RELEASE ?=
@@ -31,4 +32,4 @@ ingest:
 	$(RUN) incident-agent ingest --events "$(EVENTS)" $(if $(RUN_ID),--run-id "$(RUN_ID)") $(if $(RELEASE),--release "$(RELEASE)")
 
 investigate:
-	$(RUN) $(ENV_FILE) incident-agent run --input "$(INPUT)" $(if $(MODEL),--model "$(MODEL)")
+	$(RUN) $(ENV_FILE) incident-agent run --input "$(INPUT)" $(if $(MODEL),--model "$(MODEL)") $(if $(DRY_RUN),--dry-run)

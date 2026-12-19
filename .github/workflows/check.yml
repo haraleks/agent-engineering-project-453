@@ -1,0 +1,36 @@
+name: check
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          version: "0.13.16"
+      - run: make setup
+      - run: make lint
+      - run: make test
+
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: docker build --tag incident-agent .
+      - name: Образ отвечает на /health и содержит Node 26
+        run: |
+          docker run --detach --name agent incident-agent
+          timeout 60 sh -c 'until [ "$(docker inspect --format "{{.State.Health.Status}}" agent)" = healthy ]; do sleep 1; done'
+          docker exec agent node --version | grep '^v26\.'

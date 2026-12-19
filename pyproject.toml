@@ -1,0 +1,44 @@
+[project]
+name = "incident-agent"
+version = "0.1.0"
+description = "Агент разбора инцидентов на OpenAI Agents SDK"
+readme = "README.md"
+requires-python = ">=3.14"
+dependencies = [
+    "anthropic>=2.23.0,<3",
+    "httpx2>=2.12.0",
+    "openai-agents==0.27.0",
+    "pydantic>=2.12.2,<3",
+]
+
+[project.scripts]
+incident-agent = "incident_agent.cli:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=9,<10",
+    "ruff>=0.14",
+]
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["incident_agent"]
+
+[tool.ruff]
+line-length = 100
+extend-exclude = ["var"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "S", "RUF", "PT"]
+# Русский текст в строках и комментариях, вызовы git через subprocess с фиксированными аргументами.
+ignore = ["RUF001", "RUF002", "RUF003", "S603", "S607"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S101", "S105", "S106"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

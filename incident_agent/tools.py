@@ -11,12 +11,14 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from .application import COMMAND_TIMEOUT_SECONDS, Application
+from .application import COMMAND_TIMEOUT_SECONDS, Application, is_test
 from .contracts import Refusal, digest, to_json
+from .verify import TARGETS, verify
 from .workspace import WRITABLE_DIRECTORIES, Workspace, safe_parts
 
 MAX_LINES = 80
 MAX_FILE_BYTES = 128_000
+MAX_REGRESSION_OUTPUT = 2_000
 READABLE_DIRECTORIES = frozenset({"src", "public", "tests"})
 READABLE_FILES = frozenset({"README.md", "README", "Makefile", "package.json", "tsconfig.json"})
 KEY_FILE_SUFFIXES = (".pem", ".key", ".p12", ".pfx", ".jks", ".keystore")
@@ -99,7 +101,24 @@ REPAIR_TOOLS: list[dict[str, Any]] = [
         "name": "run_checks",
         "description": (
             "Форматирует изменённые файлы, запускает все тесты приложения, а если они прошли, "
-            "то и линтер с проверкой типов. Возвращает passed и конец вывода."
+            "то и линтер с проверкой типов. Возвращает passed и конец вывода. Первая строка "
+            "вывода говорит, падают ли новые тесты на исходном коде: без этого дефект "
+            "не подтверждён, даже если passed равен true."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {},
+            "required": [],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "verify_app",
+        "description": (
+            "Запускает приложение из рабочей копии с чистой базой и повторяет действие "
+            "пользователя из события и контрольные функции. Проверка не зависит от тестов, "
+            "изменить её нельзя. Возвращает passed, исход каждого запроса и ответы на "
+            "неудачные. Свидетельство имеет id вида verification:RUNID."
         ),
         "parameters": {
             "type": "object",
@@ -147,6 +166,14 @@ def readable_parts(path: str) -> tuple[str, ...] | None:
     return parts
 
 
+def _regression_note(regression: dict[str, Any]) -> str:
+    if regression["failedOnBase"]:
+        return f"Новые тесты на исходном коде падают, как и нужно: {regression['failedTests']}."
+    reason = "не запустились" if regression["runtimeErrors"] else "не падают"
+    details = regression["output"][:MAX_REGRESSION_OUTPUT]
+    return f"ДЕФЕКТ НЕ ПОДТВЕРЖДЁН: новые тесты на исходном коде {reason}.\n{details}"
+
+
 def tools_hash(definitions: list[dict[str, Any]] = REPAIR_TOOLS) -> str:
     return digest(definitions)
 
@@ -178,6 +205,7 @@ class ToolBox:
             "read_file": self._read_file,
             "write_file": self._write_file,
             "run_checks": self._run_checks,
+            "verify_app": self._verify_app,
         }.get(name)
         allowed = any(definition["name"] == name for definition in self.definitions)
         try:
@@ -279,13 +307,38 @@ class ToolBox:
             raise ToolError("PATH_DENIED") from None
         return {"written": request.path}, None
 
-    def _run_checks(self, arguments: dict[str, Any]) -> tuple[Any, None]:
+    def _installed(self) -> Application:
         if self.application is None:
-            self.application = Application(self.workspace, self.stop)
+            self.application = Application(self.workspace)
         self.application.stop = self.stop
         self.application.install(self._time_left())
-        self.application.format(list(self.workspace.changed_files()), self._time_left())
-        return self.application.run_checks(self._time_left()), None
+        return self.application
+
+    def _run_checks(self, arguments: dict[str, Any]) -> tuple[Any, None]:
+        application = self._installed()
+        changed = list(self.workspace.changed_files())
+        application.format(changed, self._time_left())
+        checks = application.run_checks(self._time_left())
+        tests = [path for path in changed if is_test(path)]
+        if tests:
+            regression = application.check_regression(tests, self._time_left())
+            checks["output"] = f"{_regression_note(regression)}\n\n{checks['output']}"
+        return checks, None
+
+    def _verify_app(self, arguments: dict[str, Any]) -> tuple[Any, dict[str, Any]]:
+        route = self.event["tags"]["route"]
+        if route not in TARGETS:
+            raise ToolError("UNSUPPORTED_ROUTE")
+        application = self._installed()
+        base = self.workspace.base_sha
+        # Изменения ещё не закоммичены, и SHA базы описывал бы не тот код.
+        release = f"{base}-dirty" if self.workspace.changed_files() else base
+        data = verify(application, route, release, self._time_left())
+        return data, {
+            "id": f"verification:{data['runId']}",
+            "kind": "verification",
+            "value": data,
+        }
 
     def _time_left(self) -> float:
         """Команда не должна пережить этап, поэтому её лимит не больше остатка времени."""

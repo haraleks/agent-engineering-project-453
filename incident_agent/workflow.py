@@ -16,9 +16,8 @@ from .models import mode_of, model_source
 from .repair import repair
 from .state import State
 from .tools import ToolBox, tools_hash
+from .verify import TARGETS, verify
 from .workspace import Workspace, check_source_ref, open_workspace
-
-ROUTES = frozenset({"/api/search", "/api/cart", "/api/orders"})
 
 
 def _open_state(request: RunInput, key: str) -> State | None:
@@ -33,21 +32,58 @@ def _open_state(request: RunInput, key: str) -> State | None:
     return State(request.state_path, identity)
 
 
-def _regression_test(
+def _check_base(
     request: RunInput,
+    workspace: Workspace,
+    application: Application,
+    journal: Journal,
+    result: dict[str, Any],
+) -> str | None:
+    """Исходная версия обязана проходить свои тесты и содержать дефект из события."""
+    application.install()
+    checks = application.run_checks()
+    result["baselineChecks"] = checks
+    journal.write("baselineChecks", passed=checks["passed"])
+    _check_protected(workspace)
+    if not checks["passed"]:
+        return "BASE_CHECKS_FAILED"
+
+    baseline = verify(application, request.event["tags"]["route"], workspace.base_sha)
+    result["baseline"] = baseline
+    journal.write("baseline", **_verification_summary(baseline))
+    if not baseline["controlsPassed"]:
+        # Без работающих контрольных функций исправление нечем будет подтвердить.
+        raise Refusal("BASE_CHECKS_FAILED", baseline["output"][-600:])
+    return "ALREADY_FIXED" if baseline["passed"] else None
+
+
+def _verification_summary(value: dict[str, Any]) -> dict[str, Any]:
+    names = ("passed", "targetPassed", "controlsPassed", "release", "runId", "errors")
+    return {name: value[name] for name in names}
+
+
+def _repair(
+    request: RunInput,
+    key: str,
     workspace: Workspace,
     application: Application,
     model: Model,
     journal: Journal,
     result: dict[str, Any],
 ) -> str | None:
-    """Модель пишет тест, обычный код проверяет его на исходной версии. None означает успех."""
+    """Модель готовит кандидата, обычный код его проверяет. None означает успех.
+
+    Модель дорабатывает изменение по выводу run_checks и verify_app, пока не вернёт отчёт.
+    После этого решение принимает только код ниже.
+    """
     # Лимит обращений к модели общий на весь проход.
     left = request.config.max_model_calls - result["investigation"]["turns"]
     config = request.config.model_copy(update={"max_model_calls": left})
     stage = repair(
         workspace, application, request.event, result["investigation"], model, config, journal
     )
+    # Флаг остановки принадлежал этапу модели.
+    application.stop = None
     result["repair"] = stage
     result["changedFiles"] = workspace.changed_files()
     _check_protected(workspace)
@@ -60,12 +96,45 @@ def _regression_test(
         return "REGRESSION_TEST_REQUIRED"
 
     application.format(list(result["changedFiles"]))
-    result["changedFiles"] = workspace.changed_files()
+    candidate = workspace.changed_files()
+    result["changedFiles"] = candidate
     regression = application.check_regression(tests)
     result["regression"] = regression
     journal.write("regression", **{k: v for k, v in regression.items() if k != "output"})
     _check_protected(workspace)
-    return None if regression["failedOnBase"] else "REGRESSION_NOT_REPRODUCED"
+    if not regression["failedOnBase"]:
+        return "REGRESSION_NOT_REPRODUCED"
+
+    checks = application.check_candidate(regression)
+    result["checks"] = checks
+    journal.write("checks", passed=checks["passed"])
+    _check_protected(workspace)
+    if not checks["passed"]:
+        return "CHECKS_FAILED"
+    _check_candidate(workspace, candidate, "CHECKS_FAILED")
+
+    commit = workspace.commit(f"Fix incident {key}")
+    result["localCommitSha"] = commit["commit"]
+    result["treeSha"] = commit["tree"]
+    result["patch"] = commit["patch"]
+    journal.write("commit", localCommitSha=commit["commit"], treeSha=commit["tree"])
+
+    route = request.event["tags"]["route"]
+    verification = verify(application, route, commit["commit"])
+    result["verification"] = verification
+    journal.write("verification", **_verification_summary(verification))
+    _check_protected(workspace)
+    _check_candidate(workspace, candidate, "VERIFICATION_FAILED")
+    return None if verification["passed"] else "VERIFICATION_FAILED"
+
+
+def _check_candidate(workspace: Workspace, candidate: dict[str, str], code: str) -> None:
+    """Проверенный код и код в коммите обязаны совпадать, даже если тест пишет в src/."""
+    current = workspace.changed_files()
+    if current != candidate:
+        paths = {path for path, _ in current.items() ^ candidate.items()}
+        detail = f"запущенный код изменил файлы кандидата: {', '.join(sorted(paths))}"
+        raise Refusal(code, detail[:600])
 
 
 def _check_protected(workspace: Workspace) -> None:
@@ -85,7 +154,7 @@ def _execute(
         check_target(request.github)
         if not request.dry_run:
             check_access(request.github)
-    if request.event["tags"]["route"] not in ROUTES:
+    if request.event["tags"]["route"] not in TARGETS:
         return "UNSUPPORTED_ROUTE"
     models = model_source(request.model, request.config)
     state = _open_state(request, key)
@@ -95,13 +164,9 @@ def _execute(
         journal.write("workspace", baseSha=workspace.base_sha)
         application = Application(workspace)
         if request.phase == "repair":
-            application.install()
-            result["baselineChecks"] = application.run_checks()
-            passed = result["baselineChecks"]["passed"]
-            journal.write("baselineChecks", passed=passed)
-            _check_protected(workspace)
-            if not passed:
-                return "BASE_CHECKS_FAILED"
+            failure = _check_base(request, workspace, application, journal, result)
+            if failure:
+                return failure
 
         box = ToolBox(workspace, request.event, request.config.output_bytes)
         stage = investigate(box, models(), request.config, journal)
@@ -114,13 +179,13 @@ def _execute(
         if missing or request.phase == "investigate":
             return stop
 
-        failure = _regression_test(request, workspace, application, models(), journal, result)
+        failure = _repair(request, key, workspace, application, models(), journal, result)
         if failure:
             return failure
         if state:
             publication = result.get("publication", {})
-            state.save("REGRESSION_REPRODUCED", result["baseSha"], publication)
-        return "DRY_RUN" if request.dry_run else "REGRESSION_REPRODUCED"
+            state.save("VERIFIED_LOCAL", result["baseSha"], publication)
+        return "DRY_RUN" if request.dry_run else "VERIFIED_LOCAL"
 
 
 def _publish(

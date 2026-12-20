@@ -12,7 +12,14 @@ from .server import serve
 from .workflow import run
 
 SUCCESS = frozenset(
-    {"ISSUE_OPENED", "INVESTIGATED", "NEEDS_CONTEXT", "DRY_RUN", "REGRESSION_REPRODUCED"}
+    {
+        "ISSUE_OPENED",
+        "INVESTIGATED",
+        "NEEDS_CONTEXT",
+        "ALREADY_FIXED",
+        "VERIFIED_LOCAL",
+        "DRY_RUN",
+    }
 )
 
 

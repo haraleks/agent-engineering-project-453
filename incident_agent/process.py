@@ -7,7 +7,8 @@ import signal
 import subprocess
 import threading
 import time
-from contextlib import suppress
+from collections.abc import Iterator
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -65,14 +66,29 @@ def clean_environment(home: Path, temporary: Path) -> dict[str, str]:
     }
 
 
-def run_command(
-    arguments: list[str],
-    directory: Path,
-    environment: dict[str, str],
-    timeout: float,
-    stop: threading.Event | None = None,
-) -> Completed:
-    """Возвращает конец вывода команды. После выхода в её группе не остаётся процессов."""
+class Running:
+    """Запущенная команда и конец её вывода."""
+
+    def __init__(self, process: subprocess.Popen[bytes]) -> None:
+        self.process = process
+        self._tail = bytearray()
+        self.reader = threading.Thread(target=self._drain, daemon=True)
+        self.reader.start()
+
+    def _drain(self) -> None:
+        while chunk := self.process.stdout.read1(65_536):
+            self._tail.extend(chunk)
+            del self._tail[:-OUTPUT_LIMIT]
+
+    def output(self) -> str:
+        return ESCAPES.sub("", bytes(self._tail).decode("utf-8", "replace"))
+
+
+@contextmanager
+def start_command(
+    arguments: list[str], directory: Path, environment: dict[str, str]
+) -> Iterator[Running]:
+    """Запускает команду. После выхода из блока в её группе не остаётся процессов."""
     # Собственная сессия нужна, чтобы одним сигналом завершить make, pnpm, Vitest и серверы тестов.
     process = subprocess.Popen(
         arguments,
@@ -84,18 +100,29 @@ def run_command(
         start_new_session=True,
     )
     _active.add(process.pid)
-    tail = bytearray()
+    running = Running(process)
+    try:
+        yield running
+    finally:
+        # Команда могла завершиться, оставив сервер теста. Он держал бы порт и канал вывода.
+        _signal_group(process.pid, signal.SIGKILL)
+        process.wait()
+        _active.discard(process.pid)
+        running.reader.join(STOP_GRACE_SECONDS)
 
-    def drain() -> None:
-        while chunk := process.stdout.read1(65_536):
-            tail.extend(chunk)
-            del tail[:-OUTPUT_LIMIT]
 
-    reader = threading.Thread(target=drain, daemon=True)
-    reader.start()
+def run_command(
+    arguments: list[str],
+    directory: Path,
+    environment: dict[str, str],
+    timeout: float,
+    stop: threading.Event | None = None,
+) -> Completed:
+    """Ждёт завершения команды, лимита времени или остановки этапа."""
     deadline = time.monotonic() + timeout
     stopped = None
-    try:
+    with start_command(arguments, directory, environment) as running:
+        process = running.process
         while process.poll() is None:
             if stop and stop.is_set():
                 stopped = "остановлено вместе с этапом"
@@ -107,11 +134,4 @@ def run_command(
                     process.wait(STOP_GRACE_SECONDS)
                 break
             time.sleep(POLL_SECONDS)
-    finally:
-        # Команда могла завершиться, оставив сервер теста. Он держал бы порт и канал вывода.
-        _signal_group(process.pid, signal.SIGKILL)
-        process.wait()
-        _active.discard(process.pid)
-        reader.join(STOP_GRACE_SECONDS)
-    output = ESCAPES.sub("", bytes(tail).decode("utf-8", "replace"))
-    return Completed(None if stopped else process.returncode, output, stopped)
+    return Completed(None if stopped else process.returncode, running.output(), stopped)

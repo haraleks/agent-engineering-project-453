@@ -2,12 +2,10 @@
 
 import hashlib
 import json
-from typing import Annotated, Any, Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from pydantic.alias_generators import to_camel
-
-SHA_PATTERN = r"^[0-9a-f]{40}$"
 
 
 class Refusal(Exception):
@@ -33,7 +31,8 @@ class Contract(BaseModel):
 
 class Repository(Contract):
     url: str | None = None
-    ref: Annotated[str, Field(pattern=SHA_PATTERN)] | None = None
+    # Для files это любая метка ревизии, SHA для клонирования проверяет open_workspace.
+    ref: str | None = None
     files: dict[str, str] | None = None
 
 

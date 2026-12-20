@@ -99,6 +99,14 @@ def test_failed_investigation_writes_nothing(fake_github, model, stop):
     ("changes", "stop"),
     [
         ({"repository": {"files": FILES, "ref": "a" * 40}}, "SOURCE_REF_MISMATCH"),
+        ({"repository": {"files": FILES, "ref": "another-release"}}, "SOURCE_REF_MISMATCH"),
+        (
+            {
+                "repository": {"url": "https://127.0.0.1:1/app", "ref": "--upload-pack=x"},
+                "event": {**EVENT, "release": "--upload-pack=x"},
+            },
+            "INVALID_INPUT",
+        ),
         ({"github": {"repository": "hexlet-components/incident-lab"}}, "GITHUB_TARGET_DENIED"),
         ({"github": {"repository": "student/incident-lab"}}, "GITHUB_TOKEN_REQUIRED"),
         ({"event": {**EVENT, "tags": {"route": "/api/other"}}}, "UNSUPPORTED_ROUTE"),

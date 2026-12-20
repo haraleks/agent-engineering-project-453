@@ -39,6 +39,21 @@ class ReportSchema(AgentOutputSchemaBase):
             return None
 
 
+def unproven(value: Any, evidence: Iterable[dict[str, Any]]) -> dict[str, Any]:
+    """Что не так со ссылками отклонённого отчёта, для журнала."""
+    try:
+        report = Report.model_validate(value)
+    except ValidationError:
+        return {}
+    known = {item["id"] for item in evidence}
+    statements = [*report.facts, *report.hypotheses]
+    unknown = {ref[:120] for item in statements for ref in item.refs if ref not in known}
+    return {
+        "unknownRefs": sorted(unknown)[:10],
+        "withoutRefs": [item.claim[:200] for item in statements if not item.refs][:10],
+    }
+
+
 def validate_report(
     value: Any, evidence: Iterable[dict[str, Any]], key: str, source_required: bool = True
 ) -> tuple[dict[str, Any] | None, str | None]:

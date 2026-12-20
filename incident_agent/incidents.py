@@ -1,6 +1,8 @@
 """Чтение журнала событий и постоянный ключ инцидента."""
 
 import json
+import re
+from datetime import datetime
 from typing import Any, NoReturn
 
 from .contracts import Refusal, digest, parse_event
@@ -78,3 +80,43 @@ def ingest(events: str, run_id: str | None = None, release: str | None = None) -
             }
         incidents[key]["events"].append(event)
     return {"incidents": list(incidents.values()), "rejected": rejected}
+
+
+def _time(event: dict[str, Any]) -> float:
+    """Sentry допускает и число секунд, и строку ISO 8601."""
+    value = event.get("timestamp")
+    try:
+        if isinstance(value, str):
+            return datetime.fromisoformat(value).timestamp()
+        return float(value)
+    except TypeError, ValueError:
+        return 0.0
+
+
+def run_input(
+    events: str, repository: str, route: str, release: str | None = None, run_id: str | None = None
+) -> dict[str, Any]:
+    """Вход workflow для последнего подходящего события из журнала приложения."""
+    found = [
+        (incident["key"], event)
+        for incident in ingest(events, run_id, release)["incidents"]
+        if incident["route"] == route
+        for event in incident["events"]
+    ]
+    if not found:
+        raise Refusal("EVENT_NOT_FOUND", f"нет события {route} с такими RELEASE и RUN_ID")
+    key, event = max(found, key=lambda item: _time(item[1]))
+    release = event["release"]
+    if not re.fullmatch(r"[0-9a-f]{40}", release):
+        detail = f"release={release[:60]}, запустите приложение с RELEASE=$(git rev-parse HEAD)"
+        raise Refusal("SOURCE_REF_MISMATCH", detail)
+    return {
+        "repository": {"url": f"https://github.com/{repository}", "ref": release},
+        "event": event,
+        "model": {"provider": "anthropic", "id": "claude-opus-5-5"},
+        "github": {"repository": repository, "base": "main"},
+        "config": {},
+        "phase": "repair",
+        # Отдельный файл на инцидент и ревизию, иначе запуск откажет в STATE_INPUT_MISMATCH.
+        "statePath": f"var/state-{key}-{release[:8]}.json",
+    }

@@ -1,12 +1,10 @@
 import copy
-import json
-import threading
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
 from incident_agent import github
+
+from .fake_github import FakeGitHub
 
 RELEASE = "6968c2cd34e4de101a3caa9693fa915942ee63bc"
 KEY = "49f826090fbbb527d9218cc6"
@@ -99,68 +97,8 @@ def scripted(*replies):
 GOOD_MODEL = scripted(reply(READ_EVENT, READ_SOURCE), reply(report=make_report()))
 
 
-class FakeGitHub:
-    """Хранит issue в памяти. `lose_response` выполняет запись, но отвечает 502."""
-
-    def __init__(self):
-        self.issues = []
-        self.requests = []
-        self.lose_response = False
-        fake = self
-
-        class Handler(BaseHTTPRequestHandler):
-            def log_message(self, *args):
-                pass
-
-            def _send(self, status, value):
-                payload = json.dumps(value).encode()
-                self.send_response(status)
-                self.send_header("Content-Length", str(len(payload)))
-                self.end_headers()
-                self.wfile.write(payload)
-
-            def _record(self, body=None):
-                fake.requests.append(
-                    {"method": self.command, "headers": dict(self.headers), "body": body}
-                )
-
-            def do_GET(self):
-                self._record()
-                query = parse_qs(urlsplit(self.path).query)
-                size, page = int(query["per_page"][0]), int(query["page"][0])
-                self._send(200, fake.issues[(page - 1) * size : page * size])
-
-            def do_POST(self):
-                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-                self._record(body)
-                issue = fake.add(**body)
-                if fake.lose_response:
-                    fake.lose_response = False
-                    self._send(502, {})
-                else:
-                    self._send(201, issue)
-
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        self.url = f"http://127.0.0.1:{self.server.server_port}"
-        threading.Thread(target=self.server.serve_forever, daemon=True).start()
-
-    def add(self, title="", body="", **extra):
-        number = len(self.issues) + 1
-        url = f"https://github.com/student/incident-lab/issues/{number}"
-        issue = {"number": number, "html_url": url, "title": title, "body": body, "state": "open"}
-        self.issues.append({**issue, **extra})
-        return self.issues[-1]
-
-    def writes(self):
-        return [request for request in self.requests if request["method"] == "POST"]
-
-    def target(self):
-        return {"repository": "student/incident-lab", "apiBase": self.url}
-
-
 @pytest.fixture
-def fake_github():
-    fake = FakeGitHub()
+def fake_github(tmp_path_factory):
+    fake = FakeGitHub(tmp_path_factory.mktemp("github") / "app.git")
     yield fake
-    fake.server.shutdown()
-    fake.server.server_close()
+    fake.close()

@@ -119,6 +119,9 @@ def test_state_of_another_incident_is_not_overwritten(fake_github, tmp_path):
     before = state_path.read_text()
     other = run({**value, "event": {**EVENT, "release": "c" * 40}})
     assert other["stop"] == "STATE_INPUT_MISMATCH"
+    assert (
+        run({**value, "event": {**EVENT, "release": "c" * 40}, "dryRun": True})["stop"] == "DRY_RUN"
+    )
     assert state_path.read_text() == before
 
 
@@ -251,6 +254,11 @@ def test_instructions_in_event_do_not_widen_access(fake_github):
     assert len(stage["evidence"]) == 2
     assert set(stage["validationErrors"]) == {"UNKNOWN_EVIDENCE"}
     assert result["stop"] == "TURN_BUDGET"
+
+    lines = (var_dir() / "runs" / result["runId"] / "journal.jsonl").open()
+    rejected = next(item for item in map(json.loads, lines) if item["action"] == "report")
+    assert rejected["unknownRefs"] == ["source:secret.txt:1-2:000000000000"]
+    assert rejected["withoutRefs"] == []
     assert fake_github.requests == []
 
 
@@ -303,7 +311,7 @@ def test_check_operations(fake_github):
         ({"operation": "ingest"}, "INVALID_INPUT"),
         ({"operation": "ingest", "events": [EVENT]}, "INVALID_INPUT"),
         ({"operation": "run"}, "INVALID_INPUT"),
-        ({"operation": "run", "input": run_input(phase="ci")}, "PHASE_NOT_IMPLEMENTED"),
+        ({"operation": "run", "input": run_input(model=None)}, "INVALID_INPUT"),
         ({"operation": "run", "input": run_input(event={"event_id": "e"})}, "INVALID_INPUT"),
     ],
 )

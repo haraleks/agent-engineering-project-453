@@ -245,7 +245,8 @@ def test_setup_failure_is_explained(event, monkeypatch, tmp_path):
 
 
 @needs_node
-def test_candidate_is_improved_and_verified(store, fake_github, tmp_path):
+def test_candidate_is_improved_verified_and_published(store, fake_github, tmp_path):
+    fake_github.load(APPLICATION)
     state_path = tmp_path / "state.json"
     unformatted = GOOD_TEST.replace('"', "'")
     value = repair_input(
@@ -260,7 +261,7 @@ def test_candidate_is_improved_and_verified(store, fake_github, tmp_path):
     )
     result = run(value)
 
-    assert result["stop"] == "VERIFIED_LOCAL"
+    assert result["stop"] == "PR_OPENED"
     assert result["baselineChecks"]["passed"] is True
     baseline = result["baseline"]
     assert (baseline["errors"], baseline["successes"]) == (3, 0)
@@ -297,13 +298,32 @@ def test_candidate_is_improved_and_verified(store, fake_github, tmp_path):
     assert FIXED_CLIENT.strip() in result["patch"]
     assert str(tmp_path) not in json.dumps(result)
 
-    # PR на этом шаге ещё нет, создана только issue.
-    assert [request["body"]["title"] for request in fake_github.writes()] == [
-        make_report()["title"]
-    ]
+    publication = result["publication"]
+    issue, pull = fake_github.issues
+    assert issue["title"] == make_report()["title"]
+    assert publication["prNumber"] == pull["number"] == 2
+    assert publication["treeSha"] == result["treeSha"]
+    assert publication["commitSha"] == result["commitSha"] == fake_github.tip(pull["head"]["ref"])
+    assert fake_github.git("rev-parse", f"{result['commitSha']}^{{tree}}") == result["treeSha"]
+    assert publication["ciStatus"] == "success"
+    for text in ("Closes #1", result["treeSha"], result["baseSha"]):
+        assert text in pull["body"].splitlines()[0] or f"`{text}`" in pull["body"]
+
     state = json.loads(state_path.read_text())
-    assert state["stage"] == "VERIFIED_LOCAL"
-    assert state["publication"] == result["publication"]
+    assert state["stage"] == "PR_OPENED"
+    assert state["publication"] == publication
+
+    # Повтор находит те же issue и PR, проверенное дерево не публикуется второй раз.
+    repeated = run(value)
+    assert repeated["publication"] == publication
+    assert len(fake_github.issues) == 2
+
+
+@needs_node
+def test_without_github_result_stays_local(store):
+    result = run(repair_input(FIX, TEST))
+    assert result["stop"] == "VERIFIED_LOCAL"
+    assert "publication" not in result
 
 
 @needs_node

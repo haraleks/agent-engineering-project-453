@@ -26,7 +26,7 @@ from openai import APIError as OpenAIError
 from .contracts import Config, to_json
 from .incidents import incident_key
 from .journal import Journal
-from .reports import ReportSchema, validate_report
+from .reports import ReportSchema, unproven, validate_report
 from .tools import ToolBox, tools_hash
 
 
@@ -191,14 +191,16 @@ async def _loop(
             hooks=meter,
             run_config=run_config,
         )
-        report, code = validate_report(
-            result.final_output, box.known_evidence().values(), key, stage.source_required
-        )
+        evidence = box.known_evidence().values()
+        report, code = validate_report(result.final_output, evidence, key, stage.source_required)
         if meter.journal:
             # Ссылки отчёта сверяются с evidence в записях tool выше по журналу.
             claims = [*report["facts"], *report["hypotheses"]] if report else []
             refs = sorted({ref for claim in claims for ref in claim["refs"]})
-            meter.journal.write("report", accepted=report is not None, error=code, refs=refs)
+            # Без этого по журналу не понять, за что отклонён отчёт.
+            problems = {} if report else unproven(result.final_output, evidence)
+            accepted = report is not None
+            meter.journal.write("report", accepted=accepted, error=code, refs=refs, **problems)
         if report is not None:
             return report
         errors.append(str(code))

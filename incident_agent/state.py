@@ -37,6 +37,13 @@ class State:
             "stage": stage,
             "baseSha": base_sha,
             "updatedAt": datetime.now(UTC).isoformat(),
-            "publication": {**self.saved.get("publication", {}), **publication},
+            "publication": {**self._previous(publication), **publication},
         }
         write_atomically(self.path, self.saved)
+
+    def _previous(self, publication: dict[str, Any]) -> dict[str, Any]:
+        """Результат CI относится к одному проверенному состоянию и не накапливается."""
+        previous = self.saved.get("publication", {})
+        if "ciStatus" not in publication:
+            return previous
+        return {name: value for name, value in previous.items() if name != "ciDetail"}

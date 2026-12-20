@@ -182,20 +182,31 @@ class Workspace:
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(content)
 
-    def commit(self, message: str) -> dict[str, str]:
-        """Локальный коммит кандидата поверх базы: SHA коммита, SHA дерева и патч.
+    def commit(self, message: str) -> dict[str, Any]:
+        """Локальный коммит кандидата поверх базы: SHA коммита и дерева, патч, файлы.
 
         HEAD и ветки не меняются. Индекс собирается заново от базы: запущенный тест
         мог добавить в него посторонние файлы.
         """
-        paths = list(self.changed_files())
+        changed = self.changed_files()
         _git(self.root, "read-tree", self.base_sha)
-        _git(self.root, "add", "--force", "--", *(f":(literal){path}" for path in paths))
+        _git(self.root, "add", "--force", "--", *(f":(literal){path}" for path in changed))
         tree = _git(self.root, "write-tree")
         commit = _git(self.root, "commit-tree", tree, "-p", self.base_sha, "-m", message)
         options = ("--no-color", "--no-ext-diff", "--no-textconv")
         patch = _git(self.root, "diff", *options, self.base_sha, commit)
-        return {"commit": commit, "tree": tree, "patch": f"{patch}\n"}
+        # Файлы в виде, который принимает Git Database API. Если содержимое не передаётся
+        # текстом точно, SHA опубликованного дерева не совпадёт, и публикация остановится.
+        files = [
+            {
+                "path": path,
+                "mode": _git(self.root, "ls-tree", commit, "--", path).split()[0],
+                "type": "blob",
+                "content": content,
+            }
+            for path, content in changed.items()
+        ]
+        return {"commit": commit, "tree": tree, "patch": f"{patch}\n", "files": files}
 
     def _replace_sources(self, contents: dict[str, bytes]) -> None:
         current = self._contents(("src", "public"))

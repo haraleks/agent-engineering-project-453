@@ -2,12 +2,10 @@
 
 import hashlib
 import json
-from typing import Annotated, Any, Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from pydantic.alias_generators import to_camel
-
-SHA_PATTERN = r"^[0-9a-f]{40}$"
 
 
 class Refusal(Exception):
@@ -33,7 +31,8 @@ class Contract(BaseModel):
 
 class Repository(Contract):
     url: str | None = None
-    ref: Annotated[str, Field(pattern=SHA_PATTERN)] | None = None
+    # Для files это любая метка ревизии, SHA для клонирования проверяет open_workspace.
+    ref: str | None = None
     files: dict[str, str] | None = None
 
 
@@ -69,6 +68,7 @@ class GitHubTarget(Contract):
     repository: str
     base: str = "main"
     api_base: str | None = None
+    ci_timeout_ms: int = Field(300_000, ge=0)
 
 
 class EventTags(Contract):
@@ -86,7 +86,8 @@ class EventCore(Contract):
 class RunInput(Contract):
     repository: Repository
     event: dict[str, Any]
-    model: ModelConfig
+    # Обязательна для всех фаз, кроме ci.
+    model: ModelConfig | None = None
     config: Config = Field(default_factory=Config)
     github: GitHubTarget | None = None
     dry_run: bool = False

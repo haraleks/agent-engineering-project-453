@@ -2,7 +2,7 @@ import httpx2
 import pytest
 
 from incident_agent.contracts import GitHubTarget, Refusal, parse
-from incident_agent.github import IssueClient, publish_issue
+from incident_agent.github import GitHubClient, publish_issue
 
 from .conftest import EVENT, KEY, RELEASE, make_report
 
@@ -111,8 +111,8 @@ def test_token_is_sent_only_to_public_github(fake_github, monkeypatch):
         return httpx2.Response(200, json=[])
 
     target = GitHubTarget(repository="student/incident-lab")
-    with IssueClient(target, transport=httpx2.MockTransport(answer)) as client:
-        client.find("marker")
+    with GitHubClient(target, transport=httpx2.MockTransport(answer)) as client:
+        client.request("GET", "/issues")
     assert seen[0].url.host == "api.github.com"
     assert seen[0].headers["Authorization"] == "Bearer bait-token"
 

@@ -42,6 +42,9 @@ class Journal:
         args = entry["args"]
         if isinstance(args, dict) and isinstance(args.get("content"), str):
             args = {**args, "content": f"{len(args['content'])} символов"}
+        data = result.get("data")
+        # Исход проверок: ok говорит только о том, что инструмент отработал.
+        outcome = {"passed": data["passed"]} if isinstance(data, dict) and "passed" in data else {}
         self.write(
             "tool",
             name=entry["name"],
@@ -49,6 +52,7 @@ class Journal:
             ok=result["ok"],
             error=result.get("error"),
             evidence=[item["id"] for item in result.get("evidence", [])],
+            **outcome,
         )
 
     def finish(self, result: dict[str, Any]) -> None:

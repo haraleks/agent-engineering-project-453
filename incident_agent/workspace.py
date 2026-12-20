@@ -56,11 +56,13 @@ def _git(directory: Path, *arguments: str) -> str:
     }
     try:
         result = subprocess.run(
-            ["git", *arguments],
+            # Хук мог появиться в .git уже после создания копии.
+            ["git", "-c", f"core.hooksPath={os.devnull}", *arguments],
             cwd=directory,
             env=environment,
             capture_output=True,
             text=True,
+            errors="replace",
             timeout=GIT_TIMEOUT_SECONDS,
             check=False,
         )
@@ -179,6 +181,21 @@ class Workspace:
             raise Refusal("PATH_DENIED", path[:200])
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(content)
+
+    def commit(self, message: str) -> dict[str, str]:
+        """Локальный коммит кандидата поверх базы: SHA коммита, SHA дерева и патч.
+
+        HEAD и ветки не меняются. Индекс собирается заново от базы: запущенный тест
+        мог добавить в него посторонние файлы.
+        """
+        paths = list(self.changed_files())
+        _git(self.root, "read-tree", self.base_sha)
+        _git(self.root, "add", "--force", "--", *(f":(literal){path}" for path in paths))
+        tree = _git(self.root, "write-tree")
+        commit = _git(self.root, "commit-tree", tree, "-p", self.base_sha, "-m", message)
+        options = ("--no-color", "--no-ext-diff", "--no-textconv")
+        patch = _git(self.root, "diff", *options, self.base_sha, commit)
+        return {"commit": commit, "tree": tree, "patch": f"{patch}\n"}
 
     def _replace_sources(self, contents: dict[str, bytes]) -> None:
         current = self._contents(("src", "public"))

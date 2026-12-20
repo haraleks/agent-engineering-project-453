@@ -4,7 +4,6 @@
 """
 
 import json
-import os
 import shutil
 import subprocess
 import sys
@@ -21,80 +20,18 @@ from incident_agent.workflow import run
 from incident_agent.workspace import open_workspace
 
 from .conftest import CONFIG, EVENT, READ_EVENT, call, make_report, reply, scripted
+from .shop import (
+    ALWAYS_PASSES,
+    APPLICATION,
+    FIXED_CLIENT,
+    GOOD_TEST,
+    OVERFITTED,
+    ROOT,
+    SEARCH,
+    STORE,
+    needs_node,
+)
 from .test_process import wait_until_dead
-
-ROOT = Path(__file__).parent.parent
-STORE = Path(os.environ.get("APP_PNPM_STORE") or ROOT / "var/pnpm-store")
-needs_node = pytest.mark.skipif(
-    not (shutil.which("pnpm") and shutil.which("make") and STORE.is_dir()),
-    reason="нужны Node 26, pnpm и хранилище пакетов приложения, они есть в образе",
-)
-
-EXISTING_TEST = """\
-import { expect, test } from "vitest";
-import { search } from "../src/search.ts";
-
-test("finds by q", () => {
-  expect(search(new URLSearchParams("q=a"))).toEqual(["a"]);
-});
-"""
-APPLICATION = {
-    "package.json": (ROOT / "application/package.json").read_text(),
-    "pnpm-lock.yaml": (ROOT / "application/pnpm-lock.yaml").read_text(),
-    "Makefile": "test:\n\tpnpm test\nlint:\n\tpnpm lint\n",
-    "tsconfig.json": json.dumps(
-        {
-            "compilerOptions": {
-                "target": "ESNext",
-                "module": "NodeNext",
-                "strict": True,
-                "noEmit": True,
-                "allowImportingTsExtensions": True,
-                "allowJs": True,
-                "skipLibCheck": True,
-                "types": ["node"],
-            },
-            "include": ["src/**/*.ts", "tests/**/*.ts"],
-        }
-    ),
-    "vitest.config.ts": (
-        'import { defineConfig } from "vitest/config";\n\n'
-        'export default defineConfig({ test: { include: ["tests/**/*.test.ts"] } });\n'
-    ),
-    "oxfmt.config.ts": 'export default { ignorePatterns: ["**/*.json", "**/*.yaml"] };\n',
-    ".github/workflows/check.yml": "name: check\n",
-    "public/api.js": "export const searchUrl = (term) => `/api/search?query=${term}`;\n",
-    "src/search.ts": (
-        "export function search(params: URLSearchParams): string[] {\n"
-        '  const query = params.get("q");\n'
-        '  if (query === null) throw new Error("Missing required search parameter q");\n'
-        "  return [query];\n"
-        "}\n"
-    ),
-    "src/telemetry.ts": "export const telemetry = true;\n",
-    "tests/existing.test.ts": EXISTING_TEST,
-}
-
-GOOD_TEST = """\
-import { expect, test } from "vitest";
-import { searchUrl } from "../public/api.js";
-import { search } from "../src/search.ts";
-
-test.each(["a", "b"])("client search %s reaches the server", (term) => {
-  const { searchParams } = new URL(searchUrl(term), "http://localhost");
-  let found: unknown;
-  try {
-    found = search(searchParams);
-  } catch (error) {
-    found = String(error);
-  }
-  expect(found).toEqual([term]);
-});
-"""
-FIXED_CLIENT = "export const searchUrl = (term) => `/api/search?q=${term}`;\n"
-ALWAYS_PASSES = (
-    'import { expect, test } from "vitest";\n\ntest("ok", () => {\n  expect(1).toBe(1);\n});\n'
-)
 
 
 def write(path, content):
@@ -102,6 +39,9 @@ def write(path, content):
 
 
 CHECKS = call("run_checks")
+VERIFY = call("verify_app")
+FIX = write("public/api.js", FIXED_CLIENT)
+TEST = write("tests/search-url.test.ts", GOOD_TEST)
 READ_SOURCE = call("read_file", {"path": "src/search.ts", "from": 1, "to": 5})
 INVESTIGATION = (reply(READ_EVENT, READ_SOURCE), reply(report=make_report()))
 
@@ -117,11 +57,16 @@ def box(event):
         yield ToolBox(workspace, event, 26_000, definitions=REPAIR_TOOLS)
 
 
-def repair_input(*calls, **changes):
+def repair_input(*calls, rounds=(), **changes):
     return {
         "repository": {"files": APPLICATION},
         "event": EVENT,
-        "model": scripted(*INVESTIGATION, reply(*calls), reply(report=make_report())),
+        "model": scripted(
+            *INVESTIGATION,
+            reply(*calls),
+            *(reply(*more) for more in rounds),
+            reply(report=make_report()),
+        ),
         "config": CONFIG,
         "phase": "repair",
         **changes,
@@ -211,7 +156,7 @@ def test_write_limit_is_inclusive(box):
 
 def test_investigation_tools_cannot_write(box, event):
     readonly = ToolBox(box.workspace, event, 26_000)
-    for name in ("write_file", "run_checks"):
+    for name in ("write_file", "run_checks", "verify_app"):
         assert readonly.call(name, {"path": "src/a.ts", "content": ""})["error"] == "TOOL_DENIED"
 
 
@@ -300,57 +245,146 @@ def test_setup_failure_is_explained(event, monkeypatch, tmp_path):
 
 
 @needs_node
-def test_repair_confirms_defect_on_base(store, fake_github, tmp_path):
+def test_candidate_is_improved_and_verified(store, fake_github, tmp_path):
     state_path = tmp_path / "state.json"
     unformatted = GOOD_TEST.replace('"', "'")
     value = repair_input(
         write("tests/search-url.test.ts", unformatted),
+        write("src/search.ts", OVERFITTED),
         CHECKS,
+        VERIFY,
+        # Вторая попытка опирается на результаты первой.
+        rounds=[[write("src/search.ts", SEARCH), FIX, CHECKS, VERIFY]],
         github=fake_github.target(),
         statePath=str(state_path),
     )
     result = run(value)
 
-    assert result["stop"] == "REGRESSION_REPRODUCED"
+    assert result["stop"] == "VERIFIED_LOCAL"
     assert result["baselineChecks"]["passed"] is True
-    # Проверки видят файл, записанный предыдущим вызовом того же ответа, и новый тест падает.
-    checks = result["repair"]["trace"][1]["result"]["data"]
-    assert checks["passed"] is False
-    assert "client search a reaches the server" in checks["output"]
+    baseline = result["baseline"]
+    assert (baseline["errors"], baseline["successes"]) == (3, 0)
+    assert baseline["controlsPassed"] is True
+    assert baseline["release"] == result["baseSha"]
+
+    outcomes = {"run_checks": [], "verify_app": []}
+    for entry in result["repair"]["trace"]:
+        if entry["name"] in outcomes:
+            outcomes[entry["name"]].append(entry["result"]["data"])
+    assert [item["passed"] for item in outcomes["run_checks"]] == [False, True]
+    assert "client search Блокнот reaches the server" in outcomes["run_checks"][0]["output"]
+    assert "падают, как и нужно: 2" in outcomes["run_checks"][0]["output"]
+    assert [item["passed"] for item in outcomes["verify_app"]] == [False, True]
+    assert outcomes["verify_app"][0]["errors"] == 2
+    assert outcomes["verify_app"][1]["release"] == f"{result['baseSha']}-dirty"
+
     # Сохраняется содержимое с диска, после форматирования.
-    assert result["changedFiles"] == {"tests/search-url.test.ts": GOOD_TEST}
-
-    regression = result["regression"]
-    assert regression["failedOnBase"] is True
-    assert (regression["failedTests"], regression["runtimeErrors"]) == (2, 0)
-    assert "AssertionError" in regression["output"]
-    assert str(tmp_path) not in regression["output"]
-
-    assert len(fake_github.issues) == 1
-    state = json.loads(state_path.read_text())
-    assert state["stage"] == "REGRESSION_REPRODUCED"
-    assert state["publication"] == result["publication"]
-
-
-@needs_node
-def test_fix_is_removed_before_regression_check(store, fake_github):
-    value = repair_input(
-        write("public/api.js", FIXED_CLIENT),
-        write("tests/search-url.test.ts", GOOD_TEST),
-        CHECKS,
-        github=fake_github.target(),
-        dryRun=True,
-    )
-    result = run(value)
-    # С исправлением все проверки зелёные, на исходной версии тот же тест падает.
-    assert result["repair"]["trace"][2]["result"]["data"]["passed"] is True
-    assert result["regression"]["failedOnBase"] is True
     assert result["changedFiles"] == {
         "public/api.js": FIXED_CLIENT,
         "tests/search-url.test.ts": GOOD_TEST,
     }
+    regression = result["regression"]
+    assert regression["failedOnBase"] is True
+    assert (regression["failedTests"], regression["runtimeErrors"]) == (2, 0)
+    assert "AssertionError" in regression["output"]
+    assert result["checks"]["passed"] is True
+    assert "прошли 2 из 2" in result["checks"]["output"]
+
+    verification = result["verification"]
+    assert verification["passed"] is True
+    assert verification["release"] == result["localCommitSha"] != result["baseSha"]
+    assert result["patch"].count("diff --git") == 2
+    assert FIXED_CLIENT.strip() in result["patch"]
+    assert str(tmp_path) not in json.dumps(result)
+
+    # PR на этом шаге ещё нет, создана только issue.
+    assert [request["body"]["title"] for request in fake_github.writes()] == [
+        make_report()["title"]
+    ]
+    state = json.loads(state_path.read_text())
+    assert state["stage"] == "VERIFIED_LOCAL"
+    assert state["publication"] == result["publication"]
+
+
+@needs_node
+def test_dry_run_verifies_candidate_without_github(store, fake_github):
+    result = run(repair_input(FIX, TEST, github=fake_github.target(), dryRun=True))
     assert result["stop"] == "DRY_RUN"
+    assert result["verification"]["passed"] is True
     assert fake_github.requests == []
+
+
+# Падает только при исходном клиенте, а на исправленном коде проверку обходит.
+EVASIVE = GOOD_TEST.replace("test.each(", 'test.skipIf(searchUrl("a").includes("?q=")).each(')
+WRITES_SOURCES = GOOD_TEST.replace(
+    "  expect(found)", '  writeFileSync("src/search.ts", "");\n  expect(found)'
+).replace("import { expect", 'import { writeFileSync } from "node:fs";\nimport { expect')
+
+
+@needs_node
+@pytest.mark.parametrize(
+    ("calls", "stop", "reason"),
+    [
+        ([TEST], "CHECKS_FAILED", "упали 2"),
+        ([FIX, write("tests/a.test.ts", EVASIVE)], "CHECKS_FAILED", "пропущены 2"),
+        (
+            [FIX, TEST, write("src/extra.ts", 'export const extra: number = "text";\n')],
+            "CHECKS_FAILED",
+            "TS2322",
+        ),
+        ([FIX, TEST, write("src/extra.ts", "export const = 1;\n")], "CHECKS_FAILED", "extra.ts"),
+        ([FIX, write("tests/a.test.ts", WRITES_SOURCES)], "CHECKS_FAILED", "src/search.ts"),
+    ],
+)
+def test_rejected_candidates(store, calls, stop, reason):
+    result = run(repair_input(*calls))
+    assert result["regression"]["failedOnBase"] is True
+    assert result["stop"] == stop
+    assert reason in result.get("detail", "") + result["checks"]["output"]
+    assert "localCommitSha" not in result
+
+
+@needs_node
+def test_green_checks_do_not_replace_verification(store, tmp_path):
+    weak = GOOD_TEST.replace('["Книга", "Блокнот"]', '["Книга"]')
+    candidate = (write("src/search.ts", OVERFITTED), write("tests/a.test.ts", weak))
+    result = run(repair_input(*candidate, CHECKS))
+    assert result["repair"]["trace"][-1]["result"]["data"]["passed"] is True
+    assert result["checks"]["passed"] is True
+    assert result["stop"] == "VERIFICATION_FAILED"
+    assert result["verification"]["errors"] == 2
+
+    # После неудачи остаются журнал и полный результат.
+    (directory,) = (tmp_path / "var/runs").iterdir()
+    assert json.loads((directory / "result.json").read_text()) == result
+    journal = [json.loads(line) for line in (directory / "journal.jsonl").open()]
+    assert journal[-1]["stop"] == "VERIFICATION_FAILED"
+    assert [item["passed"] for item in journal if item["action"] == "verification"] == [False]
+
+
+@needs_node
+def test_exhausted_budget_keeps_last_candidate(store):
+    value = repair_input(TEST, VERIFY, rounds=[[VERIFY], [VERIFY], [VERIFY]])
+    value["config"] = {**CONFIG, "maxToolCalls": 3}
+    result = run(value)
+    assert result["stop"] == "TOOL_BUDGET"
+    assert list(result["changedFiles"]) == ["tests/search-url.test.ts"]
+    assert "regression" not in result
+
+
+@needs_node
+@pytest.mark.parametrize(
+    ("changes", "stop"),
+    [
+        ({"public/api.js": FIXED_CLIENT}, "ALREADY_FIXED"),
+        ({"src/search.ts": SEARCH.replace("id: 2", "ident: 2")}, "BASE_CHECKS_FAILED"),
+    ],
+)
+def test_base_behavior_is_checked_before_model(store, changes, stop):
+    result = run(repair_input(repository={"files": {**APPLICATION, **changes}}))
+    assert result["stop"] == stop
+    assert result["baselineChecks"]["passed"] is True
+    assert "investigation" not in result
 
 
 @needs_node
@@ -358,8 +392,8 @@ def test_fix_is_removed_before_regression_check(store, fake_github):
     ("calls", "stop", "errors"),
     [
         ([READ_SOURCE], "NO_CHANGE", None),
-        ([write("public/api.js", FIXED_CLIENT)], "REGRESSION_TEST_REQUIRED", None),
-        ([write("tests/a.test.ts", ALWAYS_PASSES)], "REGRESSION_NOT_REPRODUCED", 0),
+        ([FIX], "REGRESSION_TEST_REQUIRED", None),
+        ([FIX, write("tests/a.test.ts", ALWAYS_PASSES)], "REGRESSION_NOT_REPRODUCED", 0),
         (
             [write("tests/a.test.ts", 'import { a } from "../src/a.ts";\n\na();\n')],
             "REGRESSION_NOT_REPRODUCED",
@@ -399,11 +433,53 @@ def test_broken_base_stops_before_model(store):
 @needs_node
 def test_tools_operation_writes_and_checks(store):
     body = {"operation": "tools", "repository": {"files": APPLICATION}, "event": EVENT}
-    calls = [write("src/extra.ts", "export const extra = 1;\n"), CHECKS]
+    weak = write("tests/a.test.ts", ALWAYS_PASSES)
+    calls = [write("src/extra.ts", "export const extra = 1;\n"), CHECKS, weak, CHECKS, VERIFY]
     result = check({**body, "calls": calls})
-    assert [item["ok"] for item in result["results"]] == [True, True]
+    assert [item["ok"] for item in result["results"]] == [True] * 5
     assert result["results"][1]["data"]["passed"] is True
-    assert result["changedFiles"] == {"src/extra.ts": "export const extra = 1;\n"}
+    # passed относится к тестам и линтеру, о бесполезном новом тесте говорит вывод.
+    assert result["results"][3]["data"]["passed"] is True
+    assert "ДЕФЕКТ НЕ ПОДТВЕРЖДЁН" in result["results"][3]["data"]["output"]
+    data, (evidence,) = result["results"][4]["data"], result["results"][4]["evidence"]
+    assert (data["errors"], data["controlsPassed"]) == (3, True)
+    assert evidence == {
+        "id": f"verification:{data['runId']}",
+        "kind": "verification",
+        "value": data,
+    }
+    assert set(result["changedFiles"]) == {"src/extra.ts", "tests/a.test.ts"}
+
+
+def test_verify_app_supports_only_known_routes(box):
+    box.event["tags"]["route"] = "/api/other"
+    assert box.call("verify_app", {}) == {"ok": False, "error": "UNSUPPORTED_ROUTE"}
+
+
+def test_commit_contains_only_the_candidate(box):
+    root = box.workspace.root
+
+    def git(*arguments):
+        command = ["git", *arguments]
+        return subprocess.run(command, cwd=root, capture_output=True, text=True).stdout
+
+    # Запущенный тест мог подготовить чужой файл и хук.
+    (root / "README.md").write_text("staged by a test")
+    git("add", "README.md")
+    hook = root / ".git/hooks/post-index-change"
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text("#!/bin/sh\ntouch hooked\n")
+    hook.chmod(0o755)
+    for path in ("src/new.ts", "src/[a]*.ts"):
+        box.call("write_file", {"path": path, "content": "export {};\n"})
+
+    commit = box.workspace.commit("Fix incident")
+    changed = git("diff", "--name-only", box.workspace.base_sha, commit["commit"]).splitlines()
+    assert changed == ["src/[a]*.ts", "src/new.ts"]
+    assert git("rev-parse", f"{commit['commit']}^{{tree}}").strip() == commit["tree"]
+    assert git("rev-parse", "HEAD").strip() == box.workspace.base_sha
+    assert commit["patch"].endswith("+export {};\n")
+    assert not (root / "hooked").exists()
 
 
 HANGING = 'import { test } from "vitest";\n\ntest("a", () => {\n  for (;;);\n});\n'
@@ -454,6 +530,7 @@ def test_terminated_agent_leaves_no_test_process(store, tmp_path):
 def test_model_call_budget_is_shared_between_stages(monkeypatch):
     monkeypatch.setattr(Application, "install", lambda *_: None)
     monkeypatch.setattr(Application, "run_checks", lambda *_: {"passed": True, "output": ""})
+    monkeypatch.setattr("incident_agent.workflow._check_base", lambda *_: None)
     result = run(repair_input(READ_EVENT, config={**CONFIG, "maxModelCalls": 3}))
     assert result["investigation"]["turns"] == 2
     assert (result["repair"]["turns"], result["stop"]) == (1, "MODEL_BUDGET")
